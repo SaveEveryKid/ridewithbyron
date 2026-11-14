@@ -21,6 +21,7 @@ import * as community from './community/store.js';
 import { youtubeId } from './community/moderate.js';
 import { communityPage, topicPage, communityAdmin } from './views/community.js';
 import { COMMUNITY_JS } from './views/community-assets.js';
+import { BYRON_PHOTO } from './assets/byron-photo.js';
 
 const CSP = [
   "default-src 'self'", "base-uri 'self'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'self'",
@@ -105,6 +106,10 @@ async function publicRoutes(request, url, ctx, env = {}) {
     return text(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(([p, lm, pr]) => `<url><loc>${config.siteUrl}${p}</loc>${lm ? `<lastmod>${lm}</lastmod>` : ''}<priority>${pr}</priority></url>`).join('\n')}\n</urlset>\n`, 'application/xml; charset=utf-8');
   }
   if (get && path === '/favicon.ico') return redirect(request, '/favicon.svg', 301);
+  if (get && path === '/img/byron.jpg') {
+    const bytes = Uint8Array.from(atob(BYRON_PHOTO.base64), (c) => c.charCodeAt(0));
+    return new Response(bytes, { headers: { 'Content-Type': BYRON_PHOTO.type, 'Cache-Control': 'public, max-age=604800', 'X-Content-Type-Options': 'nosniff' } });
+  }
   // The Google tag from Google Ads. Like the other measurement tags it loads only after the visitor allows it.
   if (get && path === '/tag.js') {
     const id = config.analytics.googleTag;
