@@ -26,10 +26,10 @@ const CSP = [
   "default-src 'self'", "base-uri 'self'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'self'",
   "script-src 'self' https://www.googletagmanager.com https://connect.facebook.net https://challenges.cloudflare.com",
   // Community ride videos (YouTube's no-cookie player) and the "are you human" check.
-  "frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com",
+  "frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com https://www.googletagmanager.com https://td.doubleclick.net",
   "style-src 'self' 'unsafe-inline'", "font-src 'self'",
   "img-src 'self' data: https:",
-  "connect-src 'self' https://www.google-analytics.com https://*.google-analytics.com https://www.googletagmanager.com https://www.facebook.com https://connect.facebook.net https://*.doubleclick.net https://www.google.com",
+  "connect-src 'self' https://www.googleadservices.com https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://www.google-analytics.com https://*.google-analytics.com https://www.googletagmanager.com https://www.facebook.com https://connect.facebook.net https://*.doubleclick.net https://www.google.com",
 ].join('; ');
 
 const baseHeaders = (request) => {
@@ -105,6 +105,17 @@ async function publicRoutes(request, url, ctx, env = {}) {
     return text(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(([p, lm, pr]) => `<url><loc>${config.siteUrl}${p}</loc>${lm ? `<lastmod>${lm}</lastmod>` : ''}<priority>${pr}</priority></url>`).join('\n')}\n</urlset>\n`, 'application/xml; charset=utf-8');
   }
   if (get && path === '/favicon.ico') return redirect(request, '/favicon.svg', 301);
+  // The Google tag from Google Ads. Like the other measurement tags it loads only after the visitor allows it.
+  if (get && path === '/tag.js') {
+    const id = config.analytics.googleTag;
+    if (!id) return text(request, '', 'text/javascript; charset=utf-8', 404);
+    return text(request, `(function(){var ID=${JSON.stringify(id)},loaded=false;
+function load(){if(loaded)return;loaded=true;window.dataLayer=window.dataLayer||[];if(!window.gtag)window.gtag=function(){window.dataLayer.push(arguments);};window.gtag('js',new Date());
+var s=document.createElement('script');s.async=true;s.src='https://www.googletagmanager.com/gtm.js?id='+encodeURIComponent(ID);document.head.appendChild(s);}
+var c=null;try{c=localStorage.getItem('rwb_consent');}catch(e){}
+if(c==='yes')load();
+document.addEventListener('click',function(e){if(e.target&&e.target.closest&&e.target.closest('[data-consent-yes]'))load();},true);})();`, 'text/javascript; charset=utf-8', 200, { 'Cache-Control': 'public, max-age=600' });
+  }
   if (get && path === '/healthz') { const h = syncHealth(); return json(request, { ok: true, lastSuccessfulSync: h.lastSuccess, stale: h.stale, paused: h.paused }); }
 
   // ---- community: ride videos and an open discussion board (no accounts; every post is screened)

@@ -144,7 +144,7 @@ function leadForm({ intent = 'question', unit = null, errors = {}, values = {}, 
 function layout({ title, description, canonical, body, path: reqPath = '/', noindex = false, head = '', ogImage = '', unit = null, bare = false }) {
   const c = content();
   const a = config.analytics;
-  const hasTags = a.ga4 || a.googleAds || a.metaPixel;
+  const hasTags = a.ga4 || a.googleAds || a.metaPixel || a.googleTag;
   const nav = [['/inventory', 'Inventory'], ['/polaris-ranger-for-sale-florence-al', 'Rangers'], ['/side-by-sides-for-sale-north-alabama', 'Side-by-Sides'], ['/community', 'Community'], ['/about', 'About Byron'], ['/financing', 'Financing'], ['/contact', 'Contact']];
   const cur = (href) => (reqPath === href ? ' aria-current="page"' : '');
   const canon = canonical ? config.siteUrl + canonical : null;
@@ -184,7 +184,7 @@ ${bare ? '' : `<footer class="foot"><div class="wrap">
 <dialog class="lead" data-dialog aria-labelledby="dlg-title"><div class="dlg-head"><div><span class="eyebrow">Direct to Byron</span><h2 id="dlg-title" data-dlg-title>Ask Byron</h2></div><button class="x" data-close aria-label="Close">×</button></div><div class="dlg-body" data-dlg-body>${leadForm({})}</div></dialog>
 ${hasTags ? `<div class="consent" data-consent role="dialog" aria-label="Cookie choices"><span>This site can use Google and Meta measurement cookies to understand which ads bring visitors here. They load only if you allow them.</span><div><button class="btn btn-primary btn-sm" data-consent-yes>Allow</button><button class="btn btn-ghost btn-sm" data-consent-no>No thanks</button></div></div>` : ''}`}
 <script type="application/json" id="rwb-config">${JSON.stringify({ ga4: a.ga4, ads: a.googleAds, adsLead: a.googleAdsLeadLabel, pixel: a.metaPixel, intents: INTENTS }).replace(/</g, '\\u003c')}</script>
-<script src="/js/site.js?v=${ver}" defer></script>
+<script src="/js/site.js?v=${ver}" defer></script>${a.googleTag ? '\n<script src="/tag.js" defer></script>' : ''}
 </body></html>`;
 }
 
