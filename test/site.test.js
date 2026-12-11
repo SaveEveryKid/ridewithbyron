@@ -601,3 +601,24 @@ test('community: Byron gets one text for things that need him, not a flood', asy
     assert.match(JSON.parse(sent[0].init.body).text, /^RideWithByron community: A post is waiting\./);
   } finally { globalThis.fetch = realFetch; initConfig(ENV); }
 });
+
+test('community switched off: gone from menus, sitemap and privacy notice; old links go home; nothing can be posted', async () => {
+  const OFF = { ...ENV, COMMUNITY_ENABLED: 'false' };
+  const off = (p, init = {}) => worker.fetch(new Request('https://www.ridewithbyron.com' + p, { redirect: 'manual', ...init }), OFF, ctx);
+  const home = await (await off('/')).text();
+  assert.doesNotMatch(home, /href="\/community"/);
+  assert.doesNotMatch(home, /Community/);
+  for (const p of ['/community', '/community/t/1', '/community/c.js']) {
+    const r = await off(p);
+    assert.deepEqual([r.status, r.headers.get('Location')], [302, '/'], p);
+  }
+  const before = (await q.get('SELECT COUNT(*) n FROM community_posts')).n;
+  const tok = await sec.sign({ f: 1, t: Date.now() - 5000 }, 3600, 'form');
+  const r = await off('/community/post', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _t: tok, author: 'Late Poster', title: 'Still open?', body: 'Trying to post anyway.' }) });
+  assert.equal(r.status, 404);
+  assert.equal((await q.get('SELECT COUNT(*) n FROM community_posts')).n, before, 'posts already made are kept, none added');
+  assert.doesNotMatch(await (await off('/sitemap.xml')).text(), /community/);
+  assert.doesNotMatch(await (await off('/privacy')).text(), /Community page/);
+  initConfig(ENV);
+  assert.match(await (await call('/')).text(), /href="\/community"/, 'and it comes back when switched on');
+});

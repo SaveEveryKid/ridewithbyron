@@ -11,7 +11,7 @@ const pill = (text, kind = '') => `<span class="pill ${kind}">${esc(text)}</span
 const STATUS_KIND = { success: 'ok', partial: 'warn', failed: 'bad', blocked: 'bad', running: 'warn', skipped: '' };
 
 function shell(title, active, csrf, body) {
-  const tabs = [['/admin', 'Overview'], ['/admin/inventory', 'Inventory'], ['/admin/leads', 'Leads'], ['/admin/community', 'Community'], ['/admin/traffic', 'Traffic'], ['/admin/content', 'Content'], ['/admin/logs', 'Sync logs']];
+  const tabs = [['/admin', 'Overview'], ['/admin/inventory', 'Inventory'], ['/admin/leads', 'Leads'], ['/admin/community', 'Community'], ['/admin/traffic', 'Traffic'], ['/admin/content', 'Content'], ['/admin/logs', 'Sync logs']].filter(([h]) => h !== '/admin/community' || config.communityEnabled);
   return layout({
     bare: true, noindex: true, title: `${title} · Admin · RideWithByron`, path: '/admin',
     body: `<div class="wrap adm"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><a href="/" style="width:210px;display:block">${logo('a')}</a>

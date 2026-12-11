@@ -100,8 +100,8 @@ async function publicRoutes(request, url, ctx, env = {}) {
   if (get && path === '/robots.txt') return text(request, `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nDisallow: /lead\nDisallow: /contact?\n\nSitemap: ${config.siteUrl}/sitemap.xml\n`);
   if (get && path === '/sitemap.xml') {
     const day = now().slice(0, 10);
-    const urls = [['/', day, '1.0'], ['/inventory', day, '0.9'], ...LANDING.map((l) => ['/' + l.slug, day, '0.8']), ['/community', day, '0.6'], ['/about', null, '0.6'], ['/financing', null, '0.5'], ['/contact', null, '0.5'],
-      ...(await community.liveTopicIds()).map((t) => [`/community/t/${t.id}`, (t.last_activity || '').slice(0, 10), '0.4']),
+    const urls = [['/', day, '1.0'], ['/inventory', day, '0.9'], ...LANDING.map((l) => ['/' + l.slug, day, '0.8']), ...(config.communityEnabled ? [['/community', day, '0.6']] : []), ['/about', null, '0.6'], ['/financing', null, '0.5'], ['/contact', null, '0.5'],
+      ...(config.communityEnabled ? await community.liveTopicIds() : []).map((t) => [`/community/t/${t.id}`, (t.last_activity || '').slice(0, 10), '0.4']),
       ...(await inv.publicUrls()).map((u) => [`/inventory/${u.slug}`, (u.last_changed || u.last_verified || '').slice(0, 10), '0.7'])];
     return text(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(([p, lm, pr]) => `<url><loc>${config.siteUrl}${p}</loc>${lm ? `<lastmod>${lm}</lastmod>` : ''}<priority>${pr}</priority></url>`).join('\n')}\n</urlset>\n`, 'application/xml; charset=utf-8');
   }
@@ -125,6 +125,9 @@ document.addEventListener('click',function(e){if(e.target&&e.target.closest&&e.t
 
   // ---- community: ride videos and an open discussion board (no accounts; every post is screened)
   if (path === '/community' || path.startsWith('/community/')) {
+    // Switched off (COMMUNITY_ENABLED=false): the page is gone from the site and nothing can be posted.
+    // Visitors with an old link land on the homepage; this is temporary, so search engines are told not to keep it.
+    if (!config.communityEnabled) return get ? redirect(request, '/', 302, { 'X-Robots-Tag': 'noindex' }) : html(request, pages.notFound(), 404);
     const res = await communityRoutes(request, url, path, env, ctx);
     if (res) return res;
   }

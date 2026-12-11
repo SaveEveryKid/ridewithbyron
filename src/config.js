@@ -26,6 +26,8 @@ const base = () => ({
   analytics: { ga4: '', googleAds: '', googleAdsLeadLabel: '', metaPixel: '' },
   // Cloudflare Turnstile (the invisible "are you human" check on community posts); optional.
   turnstile: { siteKey: '', secret: '' },
+  // The community page (ride videos + discussion). Set COMMUNITY_ENABLED=false to take it off the site; nothing is deleted.
+  communityEnabled: true,
   dealership: {
     name: 'Shoals Outdoor Sports',
     locationName: 'Shoals Outdoor Sports — Florence',
@@ -58,6 +60,7 @@ export function initConfig(env = {}, requestUrl) {
   config.torque = { webhookUrl: s('TORQUE_WEBHOOK_URL'), apiKey: s('TORQUE_API_KEY'), signingSecret: s('TORQUE_SIGNING_SECRET'), assignee: s('TORQUE_ASSIGNEE', 'Byron Green') };
   config.notifyWebhookUrl = s('NOTIFY_WEBHOOK_URL');
   config.turnstile = { siteKey: s('TURNSTILE_SITE_KEY'), secret: s('TURNSTILE_SECRET') };
+  config.communityEnabled = s('COMMUNITY_ENABLED', 'true') !== 'false';
   // GOOGLE_TAG_ID is the "Google tag" Google Ads hands out during setup (looks like GTM-XXXXXXX or GT-XXXXXXX).
   const tag = s('GOOGLE_TAG_ID');
   config.analytics = { ga4: s('GA4_MEASUREMENT_ID'), googleAds: s('GOOGLE_ADS_ID'), googleAdsLeadLabel: s('GOOGLE_ADS_LEAD_LABEL'), metaPixel: s('META_PIXEL_ID'), googleTag: /^(GTM|GT|G|AW)-[A-Z0-9]{4,16}$/.test(tag) ? tag : '' };
