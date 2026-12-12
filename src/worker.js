@@ -24,6 +24,10 @@ import { youtubeId } from './community/moderate.js';
 import { communityPage, topicPage, communityAdmin } from './views/community.js';
 import { COMMUNITY_JS } from './views/community-assets.js';
 import { EXTRA_JS } from './views/extra-assets.js';
+import { SHOP_JS } from './views/shop-assets.js';
+import * as shop from './shop.js';
+import * as shopv from './views/shop.js';
+import { GUIDES, guideBySlug } from './guides.js';
 import { BYRON_PHOTO } from './assets/byron-photo.js';
 
 const CSP = [
@@ -100,10 +104,10 @@ async function publicRoutes(request, url, ctx, env = {}) {
   if (get && path === '/visit') return redirect(request, '/contact?intent=visit', 301);
   if (get && bySlug.has(path.slice(1))) return html(request, await pages.landing(bySlug.get(path.slice(1)), query(url)));
 
-  if (get && path === '/robots.txt') return text(request, `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nDisallow: /lead\nDisallow: /contact?\n\nSitemap: ${config.siteUrl}/sitemap.xml\n`);
+  if (get && path === '/robots.txt') return text(request, `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nDisallow: /lead\nDisallow: /contact?\nDisallow: /compare\nDisallow: /saved\nDisallow: /alerts\n\nSitemap: ${config.siteUrl}/sitemap.xml\n`);
   if (get && path === '/sitemap.xml') {
     const day = now().slice(0, 10);
-    const urls = [['/', day, '1.0'], ['/inventory', day, '0.9'], ...LANDING.map((l) => ['/' + l.slug, day, '0.8']), ...(config.communityEnabled ? [['/community', day, '0.6']] : []), ['/about', null, '0.6'], ['/financing', null, '0.5'], ['/contact', null, '0.5'],
+    const urls = [['/', day, '1.0'], ['/inventory', day, '0.9'], ...LANDING.map((l) => ['/' + l.slug, day, '0.8']), ...(config.communityEnabled ? [['/community', day, '0.6']] : []), ['/about', null, '0.6'], ['/financing', null, '0.5'], ['/contact', null, '0.5'], ['/find-my-ride', null, '0.6'], ['/trade-in', null, '0.5'], ['/fleet', null, '0.5'], ['/guides', null, '0.6'], ...GUIDES.map((g) => [`/guides/${g.slug}`, day, '0.6']),
       ...(config.communityEnabled ? await community.liveTopicIds() : []).map((t) => [`/community/t/${t.id}`, (t.last_activity || '').slice(0, 10), '0.4']),
       ...(await inv.publicUrls()).map((u) => [`/inventory/${u.slug}`, (u.last_changed || u.last_verified || '').slice(0, 10), '0.7'])];
     return text(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(([p, lm, pr]) => `<url><loc>${config.siteUrl}${p}</loc>${lm ? `<lastmod>${lm}</lastmod>` : ''}<priority>${pr}</priority></url>`).join('\n')}\n</urlset>\n`, 'application/xml; charset=utf-8');
@@ -115,6 +119,7 @@ async function publicRoutes(request, url, ctx, env = {}) {
   }
   // The Google tag from Google Ads. Like the other measurement tags it loads only after the visitor allows it.
   if (get && path === '/x.js') return text(request, EXTRA_JS, 'text/javascript; charset=utf-8', 200, { 'Cache-Control': 'public, max-age=3600' });
+  if (get && path === '/s.js') return text(request, SHOP_JS, 'text/javascript; charset=utf-8', 200, { 'Cache-Control': 'public, max-age=3600' });
   if (get && path === '/tag.js') {
     const id = config.analytics.googleTag;
     if (!id) return text(request, '', 'text/javascript; charset=utf-8', 404);
@@ -148,6 +153,8 @@ document.addEventListener('click',function(e){if(e.target&&e.target.closest&&e.t
     return new Response(null, { status: 204, headers: baseHeaders(request) });
   }
 
+  { const r = await shopRoutes(request, url, path, ctx); if (r) return r; }
+
   // ---- leads: stored first, then handed to Torque. Never sent to the dealership's general inbox.
   if (method === 'POST' && path === '/lead') {
     const wantsJson = (request.headers.get('Accept') || '').includes('application/json');
@@ -177,6 +184,142 @@ document.addEventListener('click',function(e){if(e.target&&e.target.closest&&e.t
       return fail(500, {}, ui.directPhone() ? 'We couldn’t save your message. Please call or text Byron directly.' : 'We couldn’t save your message. Please try again in a moment.');
     }
   }
+  return null;
+}
+
+// ---------------- shopping tools (Find My Ride, compare, saved, trade-in, fleet, price alerts, guides)
+/** The spam controls every form shares: rate limit, honeypot, signed render-time token. */
+async function gate(request, b) {
+  const ip = await sec.hashIp(sec.clientIp(request));
+  if (await overLimit('lead', ip, 8, 900)) return { ip, problem: 'Too many requests from this connection. Please try again in a few minutes.', status: 429 };
+  if (b.company) return { ip, bot: true };
+  const t = await sec.checkFormToken(b._t);
+  if (t === 'expired') return { ip, problem: 'This form expired. Please reload the page and try again.', status: 400 };
+  if (t === 'too-fast') return { ip, problem: 'Please take a moment to review your details, then send again.', status: 400 };
+  return { ip };
+}
+const guidList = (v, max) => [...new Set(String(v || '').split(',').filter((g) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(g)))].slice(0, max);
+async function publicUnits(ids) {
+  const units = [];
+  for (const g of ids) { const u = await inv.getByGuid(g); if (u && await inv.isPublic(u)) units.push(u); }
+  return { units, missing: ids.length - units.length };
+}
+const line = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, n);
+
+async function shopRoutes(request, url, path, ctx) {
+  const method = request.method;
+  const get = method === 'GET' || method === 'HEAD';
+  const post = method === 'POST';
+  const ua = request.headers.get('User-Agent');
+  /** Validate the contact fields, save the lead with a server-built summary, hand it to Torque. */
+  const send = async (b, g, { intent, summary, unit = null, extra = {} }) => {
+    const v = leads.validateLead({ ...b, intent });
+    if (!v.ok) return { errors: v.errors };
+    v.lead.message = [summary, v.lead.message].filter(Boolean).join('\n').slice(0, 1500);
+    const unitGone = !!unit && !(await inv.isPublic(unit));
+    const saved = await leads.saveLead(v.lead, { unit, unitGone, extra: { ...v.extra, ...extra }, attribution: b.attribution, pageUrl: b.page_url, ipHash: g.ip, userAgent: ua });
+    if (!saved.duplicate) ctx.waitUntil(leads.deliverLead(saved.id).catch((e) => logError('lead-delivery', e)));
+    return { id: saved.id, duplicate: saved.duplicate, done: leads.confirmation(v.lead, v.extra, unit, unitGone) };
+  };
+
+  if (path === '/find-my-ride' && get) {
+    const a = shop.parseAnswers(query(url));
+    const tried = url.searchParams.has('seats') || url.searchParams.has('use');
+    return html(request, shopv.findMyRide({ answers: a, matches: a.use ? await shop.findMatches(a) : [], errors: tried && !a.use ? { use: 'Pick what you’ll mostly use it for.' } : {} }));
+  }
+  if (path === '/find-my-ride' && post) {
+    const b = await readBody(request);
+    const a = shop.parseAnswers(b);
+    const matches = a.use ? await shop.findMatches(a) : [];     // recomputed here: the browser's list is never trusted
+    const g = await gate(request, b);
+    const view = (o, status = 200) => html(request, shopv.findMyRide({ answers: a, matches, values: b, ...o }), status);
+    if (g.bot) return view({ sent: { title: 'On the way', message: 'Thanks.' } });
+    if (g.problem) return view({ errors: { form: g.problem } }, g.status);
+    if (!matches.length) return view({ errors: { form: 'There are no matches to send. Adjust your answers above.' } }, 422);
+    const summary = `FIND MY RIDE — ${[shop.USES[a.use].label, a.seats ? shop.SEATING[a.seats] : '', a.cab ? shop.CABS[a.cab] : '', a.budget ? shop.BUDGETS[a.budget] : 'Budget not set', a.timing ? shop.TIMING[a.timing] : ''].filter(Boolean).join(' · ')}. Matches shown: ${matches.map((m) => `#${m.unit.stock_number} ${m.unit.title} (${m.unit.price != null ? '$' + m.unit.price.toLocaleString('en-US') : 'price not published'})`).join('; ')}`;
+    const r = await send(b, g, { intent: 'matches', summary });
+    return r.errors ? view({ errors: r.errors }, 422) : view({ sent: r.done });
+  }
+
+  if (path === '/compare' && get) { const r = await publicUnits(guidList(url.searchParams.get('u'), 3)); return html(request, shopv.compare(r.units, r.missing)); }
+  if (path === '/saved' && get) { const r = await publicUnits(guidList(url.searchParams.get('u'), 30)); return html(request, shopv.saved(r.units, r.missing)); }
+
+  if (path === '/guides' && get) return html(request, shopv.guidesIndex());
+  if (path.startsWith('/guides/') && get) { const gd = guideBySlug.get(path.slice(8)); return gd ? html(request, await shopv.guide(gd)) : null; }
+
+  if (path === '/trade-in' && get) {
+    const id = guidList(url.searchParams.get('unit'), 1)[0];
+    const unit = id ? await inv.getByGuid(id) : null;
+    return html(request, shopv.tradeIn({ unit: unit && await inv.isPublic(unit) ? unit : null }));
+  }
+  if (path === '/trade-in' && post) {
+    let b = {}; let files = [];
+    if ((request.headers.get('Content-Type') || '').includes('multipart/form-data')) {
+      if (Number(request.headers.get('Content-Length') || 0) > 36 * 1024 * 1024) return html(request, shopv.tradeIn({ errors: { form: 'Those photos are too large to send together. Try fewer or smaller photos.' } }), 413);
+      const fd = await request.formData();
+      for (const [k, v] of fd) { if (typeof v === 'string') { if (!(k in b)) b[k] = v.slice(0, 2000); } else if (k === 'photos') files.push(v); }
+    } else b = await readBody(request);
+    const id = guidList(b.unit, 1)[0];
+    const unit = id ? await inv.getByGuid(id) : null;
+    const shown = unit && await inv.isPublic(unit) ? unit : null;
+    const view = (o, status = 200) => html(request, shopv.tradeIn({ unit: shown, values: b, ...o }), status);
+    const g = await gate(request, b);
+    if (g.bot) return view({ sent: { title: 'Trade-in received', message: 'Thanks.' } });
+    if (g.problem) return view({ errors: { form: g.problem } }, g.status);
+    const errors = {};
+    const year = parseInt(b.t_year, 10);
+    if (!(year >= 1970 && year <= new Date().getFullYear() + 1)) errors.t_year = 'What year is it?';
+    if (line(b.t_make, 40).length < 2) errors.t_make = 'What make is it?';
+    if (line(b.t_model, 80).length < 1) errors.t_model = 'What model is it?';
+    let photos = [];
+    if (files.length && shop.photosEnabled()) { const c = shop.checkPhotos(files); if (c.error) errors.photos = c.error; else photos = c.list; }
+    const pre = leads.validateLead({ ...b, intent: 'trade' });
+    if (!pre.ok || Object.keys(errors).length) return view({ errors: { ...pre.errors, ...errors } }, 422);
+    const summary = `TRADE-IN — ${year} ${line(b.t_make, 40)} ${line(b.t_model, 80)}${line(b.t_use, 40) ? ' · ' + line(b.t_use, 40) : ''}${shopv.CONDITIONS[b.t_condition] ? ' · Condition: ' + shopv.CONDITIONS[b.t_condition] : ''}${shopv.OWE[b.t_owe] ? ' · Loan: ' + shopv.OWE[b.t_owe] : ''}${photos.length ? ` · ${photos.length} photo${photos.length === 1 ? '' : 's'} attached (Admin → Leads)` : ''}`;
+    try {
+      const r = await send(b, g, { intent: 'trade', summary, unit, extra: { trade_in: 'yes' } });
+      if (r.errors) return view({ errors: r.errors }, 422);
+      if (photos.length && !r.duplicate) await shop.storePhotos(r.id, photos).catch((e) => logError('trade-photos', e, `lead ${r.id}`));
+      return view({ sent: r.done });
+    } catch (e) { await logError('lead-save', e); return view({ errors: { form: 'We couldn’t save that. Please try again in a moment.' } }, 500); }
+  }
+
+  if (path === '/fleet' && get) return html(request, shopv.fleet());
+  if (path === '/fleet' && post) {
+    const b = await readBody(request);
+    const view = (o, status = 200) => html(request, shopv.fleet({ values: b, ...o }), status);
+    const g = await gate(request, b);
+    if (g.bot) return view({ sent: { title: 'Request received', message: 'Thanks.' } });
+    if (g.problem) return view({ errors: { form: g.problem } }, g.status);
+    const errors = {};
+    const qty = parseInt(b.f_qty, 10);
+    if (line(b.f_org, 100).length < 2) errors.f_org = 'Who is this for?';
+    if (!(qty >= 1 && qty <= 999)) errors.f_qty = 'How many units?';
+    if (line(b.f_use, 600).length < 3) errors.f_use = 'A line about how they’ll be used helps Byron pick the right machines.';
+    const pre = leads.validateLead({ ...b, intent: 'fleet' });
+    if (!pre.ok || Object.keys(errors).length) return view({ errors: { ...pre.errors, ...errors } }, 422);
+    const summary = `FLEET — ${line(b.f_org, 100)} · ${qty} unit${qty === 1 ? '' : 's'} · Use: ${line(b.f_use, 600)}${line(b.f_acc, 300) ? ' · Accessories: ' + line(b.f_acc, 300) : ''}${shopv.FLEET_WHEN[b.f_when] ? ' · Timeline: ' + shopv.FLEET_WHEN[b.f_when] : ''}`;
+    try { const r = await send(b, g, { intent: 'fleet', summary }); return r.errors ? view({ errors: r.errors }, 422) : view({ sent: r.done }); }
+    catch (e) { await logError('lead-save', e); return view({ errors: { form: 'We couldn’t save that. Please try again in a moment.' } }, 500); }
+  }
+
+  if (path === '/alerts' && post) {
+    const b = await readBody(request);
+    const id = guidList(b.unit, 1)[0];
+    const unit = id ? await inv.getByGuid(id) : null;
+    const shown = unit && await inv.isPublic(unit) ? unit : null;
+    const g = await gate(request, b);
+    if (g.bot) return html(request, shopv.alertResult({ ok: false, error: 'Thanks.', unit: shown }));
+    if (g.problem) return html(request, shopv.alertResult({ ok: false, error: g.problem, unit: shown }), g.status);
+    // Explicit opt-in: the box must be checked, for this unit, on this form.
+    if (b.consent !== 'yes' && b.consent !== 'on') return html(request, shopv.alertResult({ ok: false, error: 'Please check the box to turn on the alert — it isn’t set without your OK.', unit: shown }), 422);
+    if (!shown) return html(request, shopv.alertResult({ ok: false, error: 'That unit has sold or is no longer listed, so there’s no price to watch.' }), 410);
+    const r = await shop.createAlert({ unit: shown, name: line(b.name, 80), phone: b.phone, ipHash: g.ip, userAgent: ua });
+    if (r.ok && r.leadId) ctx.waitUntil(leads.deliverLead(r.leadId).catch((e) => logError('lead-delivery', e)));
+    return html(request, shopv.alertResult({ ...r, unit: shown }), r.ok ? 200 : 422);
+  }
+  if (path === '/alerts/stop' && get) { const t = url.searchParams.get('t') || ''; return html(request, shopv.alertStop({ token: t, bad: !/^[0-9a-f]{32}$/.test(t) })); }
+  if (path === '/alerts/stop' && post) { const b = await readBody(request); const ok = await shop.stopAlert(b.t); return html(request, shopv.alertStop({ token: '', stopped: ok, bad: !ok })); }
   return null;
 }
 
@@ -309,6 +452,16 @@ async function adminRoutes(request, url, adminEnv = {}) {
     if (path === '/admin/content') return page(admin.contentAdmin(csrf, flash));
     if (path === '/admin/logs') return page(await admin.logs(csrf, query(url)));
     if (path === '/admin/community') return page(communityAdmin(csrf, { ...(await community.adminData()), ai: !!adminEnv.AI, turnstile: !!config.turnstile.secret }, flash, admin.shell));
+    if (path === '/admin/proposal') { const p = query(url); return page(admin.shell('Proposals', '/admin/proposal', csrf, shopv.proposalForm(p, await shop.buildProposal(p)))); }
+    if (path === '/admin/proposal/print') return new Response(shopv.proposalPrint(await shop.buildProposal(query(url))), { headers: { ...noStore, 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex' } });
+    if (path === '/admin/file') {
+      // Trade-in photos: private. Only a signed-in admin can open one, and only a key the index knows.
+      const key = url.searchParams.get('k') || '';
+      const known = config.tradeBucket && await q.get('SELECT type FROM lead_files WHERE key=?', [key]);
+      const obj = known ? await config.tradeBucket.get(key) : null;
+      if (!obj) return new Response('Not found', { status: 404, headers: noStore });
+      return new Response(obj.body, { headers: { ...noStore, 'Content-Type': known.type || 'application/octet-stream', 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" } });
+    }
     if (path === '/admin/leads.csv') {
       const rows = await q.all(`SELECT l.id,l.created_at,l.intent,l.name,l.phone,l.email,l.vehicle,l.stock_number,l.vehicle_url,x.unit_status,x.zip,x.trade_in,l.message,l.preferred_time,l.source,l.attribution,l.crm_status FROM leads l LEFT JOIN lead_extra x ON x.lead_id=l.id ORDER BY l.id DESC LIMIT 5000`);
       // Prefix cells a spreadsheet would run as a formula.
@@ -429,6 +582,7 @@ export default {
     initConfig(env);
     await useDb(env.DB);
     try { const r = await runSync({ trigger: 'schedule' }); console.log(`[sync] ${r.status}: ${r.message}`); } catch (e) { await logError('sync-scheduler', e); }
+    try { const a = await shop.runAlerts(); if (a.sent || a.ended) console.log(`[alerts] ${a.sent} price-drop notices, ${a.ended} closed`); } catch (e) { await logError('price-alerts', e); }
     try { await leads.runOutbox(); } catch (e) { await logError('outbox', e); }
     try { await community.settlePosts(); } catch (e) { await logError('community', e); }
     // Each unit's own dealer page, for units that don't have verified details yet (a few pages per run).

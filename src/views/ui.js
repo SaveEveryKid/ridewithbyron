@@ -1,8 +1,9 @@
 // Shared server-rendered UI: layout, logo, vehicle cards, lead form.
 import { config } from '../config.js';
 import { getSetting } from '../db.js';
-import { INTENTS, CONSENT_TEXT, TRADE, VISIT_WINDOWS, visitDays, normalizePhone } from '../leads.js';
+import { INTENTS, FORM_INTENTS, CONSENT_TEXT, TRADE, VISIT_WINDOWS, visitDays, normalizePhone } from '../leads.js';
 import { EXTRA_CSS } from './extra-assets.js';
+import { SHOP_CSS } from './shop-assets.js';
 
 /** Per-request values that templates need but cannot await (set by the Worker before rendering). */
 export const reqState = { formToken: '' };
@@ -16,6 +17,7 @@ const jsonLd = (obj) => `<script type="application/ld+json">${JSON.stringify(obj
 const ver = '3';
 // Bump when views/extra-assets.js changes.
 const xver = '1';
+const sver = '1';
 
 const DEFAULT_CONTENT = {
   byronPhone: '',       // Byron's direct line, e.g. 256-555-0123. Until a valid number is saved, the buttons say "Request a Call / Text".
@@ -128,6 +130,7 @@ ${priceHtml(u)}
 <ul class="specs">${quickSpecs(u).map((s) => `<li>${esc(s)}</li>`).join('')}<li>Stock #${esc(u.stock_number)}</li></ul>
 ${availability(u)}
 </div>
+<div class="tools"><button type="button" class="tool-btn" data-save="${u.guid}" aria-pressed="false" hidden><span>Save</span></button><button type="button" class="tool-btn" data-compare="${u.guid}" aria-pressed="false" hidden><span>Compare</span></button></div>
 <div class="card-cta"><a href="${u.url}">View Details</a>${leadBtn('question', 'Ask Byron', '', { unit: u })}${leadBtn('quote', 'Get Price', '', { unit: u, title: INTENTS.quote })}</div>
 </article>`;
 }
@@ -143,7 +146,7 @@ function leadForm({ intent = 'question', unit = null, errors = {}, values = {}, 
 <input type="hidden" name="_t" value="${formToken()}"><input type="hidden" name="attribution" value=""><input type="hidden" name="page_url" value="">
 <input type="hidden" name="unit" value="${unit ? unit.guid : ''}">
 <div class="veh" data-veh ${unit ? '' : 'hidden'}>Vehicle: <b data-veh-name>${unit ? esc(unit.title) : ''}</b> <span class="muted">· Stock #<span data-veh-stock>${unit ? esc(unit.stock_number) : ''}</span></span></div>
-<label class="f">I’d like to<select name="intent">${Object.entries(INTENTS).map(([k, v]) => `<option value="${k}"${k === intent ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+<label class="f">I’d like to<select name="intent">${(FORM_INTENTS.includes(intent) ? FORM_INTENTS : [...FORM_INTENTS, intent]).map((k) => `<option value="${k}"${k === intent ? ' selected' : ''}>${esc(INTENTS[k])}</option>`).join('')}</select></label>
 <div class="two"><label class="f">First name<input name="name" autocomplete="given-name" required maxlength="80" value="${esc(values.name)}">${e('name')}</label>
 <label class="f">Mobile phone<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="30" value="${esc(values.phone)}">${e('phone')}</label></div>
 <label class="f" data-quote ${isQuote ? '' : 'hidden'}>ZIP code<input name="zip" inputmode="numeric" autocomplete="postal-code" maxlength="10" placeholder="For tax &amp; registration" value="${esc(values.zip)}">${e('zip')}</label>
@@ -167,7 +170,7 @@ function layout({ title, description, canonical, body, path: reqPath = '/', noin
   const c = content();
   const a = config.analytics;
   const hasTags = a.ga4 || a.googleAds || a.metaPixel || a.googleTag;
-  const nav = [['/inventory', 'Inventory'], ['/polaris-ranger-for-sale-florence-al', 'Rangers'], ['/side-by-sides-for-sale-north-alabama', 'Side-by-Sides'], ['/community', 'Community'], ['/about', 'About Byron'], ['/financing', 'Financing'], ['/contact', 'Contact']].filter(([h]) => h !== '/community' || config.communityEnabled);
+  const nav = [['/inventory', 'Inventory'], ['/find-my-ride', 'Find My Ride'], ['/polaris-ranger-for-sale-florence-al', 'Rangers'], ['/side-by-sides-for-sale-north-alabama', 'Side-by-Sides'], ['/community', 'Community'], ['/about', 'About Byron'], ['/financing', 'Financing'], ['/contact', 'Contact']].filter(([h]) => h !== '/community' || config.communityEnabled);
   const cur = (href) => (reqPath === href ? ' aria-current="page"' : '');
   const canon = canonical ? config.siteUrl + canonical : null;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -181,7 +184,8 @@ ${canon ? `<link rel="canonical" href="${esc(canon)}">` : ''}
 ${description ? `<meta property="og:description" content="${esc(description)}">` : ''}${canon ? `<meta property="og:url" content="${esc(canon)}">` : ''}${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta name="twitter:card" content="summary_large_image">` : ''}
 <link rel="preload" href="/fonts/barlow-condensed-latin-800-italic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/site.css?v=${ver}">
-<style>${EXTRA_CSS}</style>
+<style>${EXTRA_CSS}
+${SHOP_CSS}</style>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 ${unit || /inventory|^\/$/.test(reqPath) ? '<link rel="preconnect" href="https://cdpcdn.dx1app.com" crossorigin>' : ''}
 ${head}
@@ -191,13 +195,13 @@ ${bare ? '' : `<header class="top"><div class="wrap">
 <a class="logo" href="/" aria-label="RideWithByron.com home">${logo('h', true)}</a>
 <nav class="nav" aria-label="Main">${nav.map(([h, l]) => `<a href="${h}"${cur(h)}>${l}</a>`).join('')}</nav>
 <div class="top-cta">${textBtn('btn btn-primary btn-sm hide-m', 'Text Byron', { unit })}<button class="menu-btn" aria-label="Menu" aria-expanded="false" data-menu>${ICON.menu}</button></div>
-</div><nav class="mnav" aria-label="Mobile" data-mnav>${nav.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}<a href="/contact?intent=visit">Schedule a Visit</a></nav></header>`}
+</div><nav class="mnav" aria-label="Mobile" data-mnav>${nav.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}<a href="/trade-in">Value My Trade</a><a href="/guides">Buyer Guides</a><a href="/fleet">Fleet Sales</a><a href="/saved">Saved Units</a><a href="/contact?intent=visit">Schedule a Visit</a></nav></header>`}
 <main id="main">${body}</main>
 ${bare ? '' : `<footer class="foot"><div class="wrap">
 <div class="foot-grid">
 <div><div style="max-width:260px">${logo('f')}</div><p style="margin-top:12px">Find Your Ride. Fuel Your Adventure.<br>Byron Green — Sales, Shoals Outdoor Sports, Florence, Alabama.</p></div>
-<div><h4>Shop</h4><ul><li><a href="/inventory">All Florence inventory</a></li><li><a href="/inventory?condition=New">New</a></li><li><a href="/inventory?condition=Used">Pre-owned</a></li><li><a href="/polaris-dealer-florence-al">Polaris in Florence</a></li><li><a href="/atvs-for-sale-florence-alabama">ATVs</a></li><li><a href="/polaris-rzr-for-sale-huntsville-al">Polaris RZR</a></li></ul></div>
-<div><h4>Byron</h4><ul><li><a href="/about">About Byron</a></li>${config.communityEnabled ? '<li><a href="/community">Rider community</a></li>' : ''}<li><a href="/financing">Financing questions</a></li><li><a href="/contact?intent=visit">Schedule a visit</a></li><li><a href="/contact">Contact</a></li>${directPhone() ? `<li><a href="tel:+1${directPhone()}" data-track="call">${esc(fmtPhone(directPhone()))}</a></li>` : ''}</ul></div>
+<div><h4>Shop</h4><ul><li><a href="/inventory">All Florence inventory</a></li><li><a href="/inventory?condition=New">New</a></li><li><a href="/inventory?condition=Used">Pre-owned</a></li><li><a href="/polaris-dealer-florence-al">Polaris in Florence</a></li><li><a href="/atvs-for-sale-florence-alabama">ATVs</a></li><li><a href="/polaris-rzr-for-sale-huntsville-al">Polaris RZR</a></li><li><a href="/find-my-ride">Find My Ride</a></li><li><a href="/saved">Saved units</a></li></ul></div>
+<div><h4>Byron</h4><ul><li><a href="/about">About Byron</a></li>${config.communityEnabled ? '<li><a href="/community">Rider community</a></li>' : ''}<li><a href="/financing">Financing questions</a></li><li><a href="/trade-in">Value my trade</a></li><li><a href="/fleet">Fleet sales</a></li><li><a href="/guides">Buyer guides</a></li><li><a href="/contact?intent=visit">Schedule a visit</a></li><li><a href="/contact">Contact</a></li>${directPhone() ? `<li><a href="tel:+1${directPhone()}" data-track="call">${esc(fmtPhone(directPhone()))}</a></li>` : ''}</ul></div>
 <div><h4>Visit</h4><ul><li>${esc(config.dealership.locationName)}</li><li>${esc(config.dealership.street)}<br>${esc(config.dealership.city)}, ${config.dealership.region} ${config.dealership.zip}</li><li><a href="${config.dealership.mapsUrl}" rel="noopener" target="_blank">Get directions</a></li><li><a href="/privacy">Privacy</a> · <a href="/about-this-site">About this site</a></li></ul></div>
 </div>
 <p class="disclose">RideWithByron.com is the personal sales website of Byron Green, a sales representative at Shoals Outdoor Sports in Florence, Alabama. It is not a dealership. All vehicles shown are owned and offered for sale by Shoals Outdoor Sports, and every purchase, price, trade, financing arrangement and delivery is completed through Shoals Outdoor Sports. Inventory, prices and availability are read from the dealership’s published Florence listings and re-verified regularly, but units sell quickly and errors can occur — please confirm details with Byron before you travel. Prices exclude tax, title and registration unless stated. Polaris®, RANGER®, RZR®, GENERAL®, Sportsman® and XPEDITION® are trademarks of Polaris Industries Inc.; other brand names belong to their owners.</p>
@@ -206,11 +210,13 @@ ${bare ? '' : `<footer class="foot"><div class="wrap">
 ${directPhone()
     ? `<div class="mbar" role="group" aria-label="Contact Byron">${callBtn('btn btn-ghost', 'Call', { unit })}${textBtn('btn btn-ghost', 'Text', { unit })}${leadBtn('quote', 'Get Price', 'btn btn-primary', { unit, title: INTENTS.quote })}</div>`
     : `<div class="mbar two-up" role="group" aria-label="Contact Byron">${textBtn('btn btn-ghost', 'Text', { unit })}${leadBtn('quote', 'Get My Price', 'btn btn-primary', { unit, title: INTENTS.quote })}</div>`}
+<div class="tray" data-tray hidden></div>
 <dialog class="lead" data-dialog aria-labelledby="dlg-title"><div class="dlg-head"><div><span class="eyebrow">Direct to Byron</span><h2 id="dlg-title" data-dlg-title>Ask Byron</h2></div><button class="x" data-close aria-label="Close">×</button></div><div class="dlg-body" data-dlg-body>${leadForm({})}</div></dialog>
 ${hasTags ? `<div class="consent" data-consent role="dialog" aria-label="Cookie choices"><span>This site can use Google and Meta measurement cookies to understand which ads bring visitors here. They load only if you allow them.</span><div><button class="btn btn-primary btn-sm" data-consent-yes>Allow</button><button class="btn btn-ghost btn-sm" data-consent-no>No thanks</button></div></div>` : ''}`}
 <script type="application/json" id="rwb-config">${JSON.stringify({ ga4: a.ga4, ads: a.googleAds, adsLead: a.googleAdsLeadLabel, pixel: a.metaPixel, intents: INTENTS }).replace(/</g, '\\u003c')}</script>
 <script src="/js/site.js?v=${ver}" defer></script>
-<script src="/x.js?v=${xver}" defer></script>${a.googleTag ? '\n<script src="/tag.js" defer></script>' : ''}
+<script src="/x.js?v=${xver}" defer></script>
+<script src="/s.js?v=${sver}" defer></script>${a.googleTag ? '\n<script src="/tag.js" defer></script>' : ''}
 </body></html>`;
 }
 

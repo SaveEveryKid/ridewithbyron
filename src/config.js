@@ -32,6 +32,7 @@ const base = () => ({
   turnstile: { siteKey: '', secret: '' },
   // The community page (ride videos + discussion). Set COMMUNITY_ENABLED=false to take it off the site; nothing is deleted.
   communityEnabled: true,
+  tradeBucket: null,
   dealership: {
     name: 'Shoals Outdoor Sports',
     locationName: 'Shoals Outdoor Sports — Florence',
@@ -69,6 +70,8 @@ export function initConfig(env = {}, requestUrl) {
   config.notifyWebhookUrl = s('NOTIFY_WEBHOOK_URL');
   config.turnstile = { siteKey: s('TURNSTILE_SITE_KEY'), secret: s('TURNSTILE_SECRET') };
   config.communityEnabled = s('COMMUNITY_ENABLED', 'true') !== 'false';
+  // Private storage for trade-in photos: an R2 bucket bound as TRADE_PHOTOS. Without it the photo field is not offered.
+  config.tradeBucket = env.TRADE_PHOTOS && typeof env.TRADE_PHOTOS.put === 'function' ? env.TRADE_PHOTOS : null;
   // GOOGLE_TAG_ID is the "Google tag" Google Ads hands out during setup (looks like GTM-XXXXXXX or GT-XXXXXXX).
   const tag = s('GOOGLE_TAG_ID');
   config.analytics = { ga4: s('GA4_MEASUREMENT_ID'), googleAds: s('GOOGLE_ADS_ID'), googleAdsLeadLabel: s('GOOGLE_ADS_LEAD_LABEL'), metaPixel: s('META_PIXEL_ID'), googleTag: /^(GTM|GT|G|AW)-[A-Z0-9]{4,16}$/.test(tag) ? tag : '' };

@@ -11,7 +11,7 @@ const pill = (text, kind = '') => `<span class="pill ${kind}">${esc(text)}</span
 const STATUS_KIND = { success: 'ok', partial: 'warn', failed: 'bad', blocked: 'bad', running: 'warn', skipped: '' };
 
 function shell(title, active, csrf, body) {
-  const tabs = [['/admin', 'Overview'], ['/admin/inventory', 'Inventory'], ['/admin/reconcile', 'Accuracy'], ['/admin/leads', 'Leads'], ['/admin/community', 'Community'], ['/admin/traffic', 'Traffic'], ['/admin/content', 'Content'], ['/admin/logs', 'Sync logs']].filter(([h]) => h !== '/admin/community' || config.communityEnabled);
+  const tabs = [['/admin', 'Overview'], ['/admin/inventory', 'Inventory'], ['/admin/reconcile', 'Accuracy'], ['/admin/leads', 'Leads'], ['/admin/proposal', 'Proposals'], ['/admin/community', 'Community'], ['/admin/traffic', 'Traffic'], ['/admin/content', 'Content'], ['/admin/logs', 'Sync logs']].filter(([h]) => h !== '/admin/community' || config.communityEnabled);
   return layout({
     bare: true, noindex: true, title: `${title} · Admin · RideWithByron`, path: '/admin',
     body: `<div class="wrap adm"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><a href="/" style="width:210px;display:block">${logo('a')}</a>
@@ -141,6 +141,7 @@ ${rows.map((u) => `<tr><td>${u.slug && status === 'active' ? `<a href="/inventor
 async function leadsAdmin(csrf, q, flash) {
   const intent = INTENTS[q.intent] ? q.intent : '';
   const rows = (await dbq.all(`${LEAD_SQL} WHERE (?='' OR l.intent=?) ORDER BY l.id DESC LIMIT 300`, [intent, intent]));
+  const files = {}; for (const f of await dbq.all('SELECT lead_id, key FROM lead_files ORDER BY id')) (files[f.lead_id] = files[f.lead_id] || []).push(f.key);
   return shell('Leads', '/admin/leads', csrf, `
 ${flash ? `<div class="notice info">${esc(flash)}</div>` : ''}
 <h2 style="margin-top:0">Incoming leads</h2>
@@ -151,7 +152,7 @@ ${flash ? `<div class="notice info">${esc(flash)}</div>` : ''}
 <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Received</th><th>Type</th><th>Customer</th><th>Vehicle</th><th>Message</th><th>Source</th><th>Torque</th><th></th></tr></thead><tbody>
 ${rows.map((l) => `<tr style="${l.handled ? 'opacity:.55' : ''}"><td>${esc(dt(l.created_at))}</td><td>${esc(INTENTS[l.intent] || l.intent)}${l.preferred_time ? `<br><span class="small muted">Wants: ${esc(l.preferred_time)}</span>` : ''}</td>
 <td><b>${esc(l.name)}</b><br><a href="tel:${esc(l.phone_e164)}">${esc(l.phone)}</a>${l.email ? `<br><a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : ''}</td>
-<td>${l.vehicle ? `${l.vehicle_url ? `<a href="${esc(l.vehicle_url)}" target="_blank">${esc(l.vehicle)}</a>` : esc(l.vehicle)}<br><span class="small muted">Stock #${esc(l.stock_number || '—')}</span>${l.unit_status === 'no longer listed' ? '<br>' + pill('no longer listed', 'warn') : ''}` : '<span class="muted">General</span>'}</td><td style="max-width:260px">${l.zip || l.trade_in ? `<span class="small"><b>${[l.zip ? 'ZIP ' + esc(l.zip) : '', l.trade_in ? esc(TRADE[l.trade_in] || l.trade_in) : ''].filter(Boolean).join(' · ')}</b></span><br>` : ''}${esc(l.message || '')}</td>
+<td>${l.vehicle ? `${l.vehicle_url ? `<a href="${esc(l.vehicle_url)}" target="_blank">${esc(l.vehicle)}</a>` : esc(l.vehicle)}<br><span class="small muted">Stock #${esc(l.stock_number || '—')}</span>${l.unit_status === 'no longer listed' ? '<br>' + pill('no longer listed', 'warn') : ''}` : '<span class="muted">General</span>'}</td><td style="max-width:260px">${l.zip || l.trade_in ? `<span class="small"><b>${[l.zip ? 'ZIP ' + esc(l.zip) : '', l.trade_in ? esc(TRADE[l.trade_in] || l.trade_in) : ''].filter(Boolean).join(' · ')}</b></span><br>` : ''}${esc(l.message || '')}${files[l.id] ? `<br>${files[l.id].map((k, i) => `<a class="mini" target="_blank" rel="noopener" href="/admin/file?k=${encodeURIComponent(k)}">Photo ${i + 1}</a>`).join(' ')}` : ''}</td>
 <td>${esc(l.source || '')}${(() => { try { const a = JSON.parse(l.attribution || '{}'); return a.utm_campaign ? `<br><span class="small muted">${esc(a.utm_campaign)}</span>` : ''; } catch (e) { return ''; } })()}</td>
 <td>${pill(l.crm_status.replace('_', ' '), l.crm_status === 'delivered' ? 'ok' : l.crm_status === 'failed' ? 'bad' : 'warn')}${l.crm_last_error ? `<br><span class="small muted">${esc(l.crm_last_error.slice(0, 60))}</span>` : ''}</td>
 <td><form method="post" action="/admin/lead/${l.id}"><input type="hidden" name="_csrf" value="${csrf}"><button class="mini" name="handled" value="${l.handled ? 0 : 1}">${l.handled ? 'Reopen' : 'Done'}</button></form></td></tr>`).join('') || '<tr><td colspan="8">No leads yet.</td></tr>'}</tbody></table></div>`);

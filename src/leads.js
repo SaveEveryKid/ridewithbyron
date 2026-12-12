@@ -14,7 +14,11 @@ async function hmacHex(secret, data) {
 const INTENTS = {
   quote: 'Get My Out-the-Door Price', availability: 'Check Availability', visit: 'Schedule a Visit',
   financing: 'Ask About Financing', question: 'Ask Byron', text: 'Request a Text',
+  walkaround: 'Request a Video Walkaround', matches: 'Text Me My Matches', trade: 'Trade-In Evaluation',
+  fleet: 'Fleet / Multi-Unit Quote', alert: 'Price-Drop Alert',
 };
+// What the general contact form offers. The rest have their own pages (Find My Ride, trade-in, fleet, alerts).
+const FORM_INTENTS = ['quote', 'availability', 'visit', 'walkaround', 'financing', 'question', 'text'];
 const CONSENT_TEXT = 'By submitting, I agree that Byron Green of Shoals Outdoor Sports may contact me by phone, text or email about my inquiry. Message and data rates may apply. Consent is not a condition of purchase. Reply STOP to opt out of texts.';
 
 const TRADE = { no: 'No trade-in', yes: 'Has a trade-in', unsure: 'Not sure yet' };
@@ -130,7 +134,7 @@ async function saveLead(lead, ctx) {
   // Collapse accidental double-submits (same person, same unit, same intent within 10 minutes).
   const recent = await q.get("SELECT id FROM leads WHERE dedupe_key=? AND intent=? AND COALESCE(unit_guid,'')=? AND created_at > ?",
     [dedupe, lead.intent, ctx.unit ? ctx.unit.guid : '', new Date(Date.now() - 600e3).toISOString()]);
-  if (recent) return { id: recent.id, duplicate: true };
+  if (recent && !ctx.dedupeSalt) return { id: recent.id, duplicate: true };
   const attribution = sanitizeAttribution(ctx.attribution);
   const info = await q.run(`INSERT INTO leads (created_at,intent,name,phone,phone_e164,email,message,preferred_time,unit_guid,vehicle,stock_number,vehicle_url,source,attribution,page_url,consent_text,ip_hash,user_agent,dedupe_key,crm_status)
     VALUES (@created_at,@intent,@name,@phone,@phone_e164,@email,@message,@preferred_time,@unit_guid,@vehicle,@stock_number,@vehicle_url,@source,@attribution,@page_url,@consent_text,@ip_hash,@user_agent,@dedupe_key,@crm_status)`, {
@@ -141,7 +145,7 @@ async function saveLead(lead, ctx) {
     stock_number: ctx.unit ? ctx.unit.stock_number : null,
     vehicle_url: ctx.unit && ctx.unit.slug && !ctx.unitGone ? config.siteUrl + ctx.unit.url : null,
     source: classifySource(attribution), attribution: JSON.stringify(attribution),
-    page_url: clean(ctx.pageUrl, 300) || null, consent_text: CONSENT_TEXT,
+    page_url: clean(ctx.pageUrl, 300) || null, consent_text: ctx.consentText || CONSENT_TEXT,
     ip_hash: ctx.ipHash || null, user_agent: clean(ctx.userAgent, 200) || null,
     dedupe_key: dedupe, crm_status: config.torque.webhookUrl ? 'pending' : 'not_configured',
   });
@@ -163,6 +167,10 @@ function confirmation(lead, extra, unit, unitGone) {
   if (unit && unitGone) return { title: 'Request received', message: `Heads up: ${which} was just sold or is no longer listed. Byron has your request and will send you the closest matches still available.` };
   if (lead.intent === 'quote') return { title: 'Request received', message: `Byron has your request${which ? ' for ' + which : ''}. He’ll work up your out-the-door price${extra.zip ? ' for ZIP ' + extra.zip : ''} and send it to you, usually the same business day. No price is final until Byron confirms it with you.` };
   if (lead.intent === 'visit') return { title: 'Visit requested', message: `Byron has your request${lead.preferred_time ? ' (' + lead.preferred_time.replace(/ — requested.*/, '') + ')' : ''}${which ? ' to see ' + which : ''}. He’ll confirm the day and time with you by text or call — your visit isn’t set until he does.` };
+  if (lead.intent === 'walkaround') return { title: 'Walkaround requested', message: `Byron has your request${which ? ' for a video of ' + which : ''}. He’ll film it on the lot and text it to you — usually the same business day, during store hours.` };
+  if (lead.intent === 'matches') return { title: 'On the way', message: 'Byron has your matches and will text them to you himself, usually the same business day.' };
+  if (lead.intent === 'trade') return { title: 'Trade-in received', message: 'Byron has your trade details. He’ll look it over and get back to you with a real number — nothing is an offer until he confirms it with you.' };
+  if (lead.intent === 'fleet') return { title: 'Request received', message: 'Byron has your fleet request and will follow up personally with availability and an itemized proposal.' };
   return { title: 'Message sent', message: `It went straight to Byron${which ? ', and he knows you’re asking about ' + which : ''}. He’ll reach out personally, usually the same business day.` };
 }
 
@@ -243,4 +251,4 @@ async function runOutbox() {
   for (const r of due) await deliverLead(r.id).catch((e) => logError('outbox', e));
 }
 
-export { confirmation, TRADE, VISIT_WINDOWS, visitDays, getLead, LEAD_SQL, INTENTS, CONSENT_TEXT, validateLead, saveLead, deliverLead, runOutbox, classifySource, sanitizeAttribution, normalizePhone, torquePayload };
+export { FORM_INTENTS, confirmation, TRADE, VISIT_WINDOWS, visitDays, getLead, LEAD_SQL, INTENTS, CONSENT_TEXT, validateLead, saveLead, deliverLead, runOutbox, classifySource, sanitizeAttribution, normalizePhone, torquePayload };

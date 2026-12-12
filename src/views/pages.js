@@ -4,6 +4,7 @@ import { syncHealth } from '../sync/engine.js';
 import { LANDING } from '../seo.js';
 import { INTENTS } from '../leads.js';
 import * as ui from './ui.js';
+import { unitTools } from './shop.js';
 
 const { esc, money, jsonLd, layout, card, leadForm, leadBtn, callBtn, textBtn, ago, content } = ui;
 
@@ -86,6 +87,9 @@ ${featured.length ? `<section class="sec sec-alt"><div class="wrap"><div class="
 <div><h3>Inventory within reach</h3><p>Every unit you see here is one Byron can get to easily, re-checked against the dealership’s listings throughout the day.</p></div>
 <div><h3>Backed by the dealership</h3><p>Every purchase is completed through Shoals Outdoor Sports, with its sales, finance, parts and service departments behind you.</p></div>
 </div></div></section>
+
+<section class="sec"><div class="wrap"><div class="sec-head"><div><span class="eyebrow">Shopping tools</span><h2>Make it <span>easy</span></h2><div class="slash"></div></div></div>
+<div class="linkcards"><a href="/find-my-ride"><b>Find My Ride</b><span>Five questions, up to three matches from the Florence lot.</span></a><a href="/trade-in"><b>Value My Trade</b><span>Tell Byron what you have and get a real number.</span></a><a href="/guides"><b>Buyer Guides</b><span>Ranger trims, youth models, trailers, out-the-door pricing.</span></a><a href="/fleet"><b>Fleet Sales</b><span>Buying several, or for an organization? Get an itemized proposal.</span></a></div></div></section>
 
 ${latest.length ? `<section class="sec sec-alt"><div class="wrap"><div class="sec-head"><div><span class="eyebrow">Just listed</span><h2>Latest <span>Florence</span> arrivals</h2><div class="slash"></div></div><a href="/inventory?sort=newest">See newest first →</a></div>
 <div class="grid four">${latest.map((u) => card(u)).join('')}</div></div></section>` : ''}
@@ -218,6 +222,7 @@ ${u.payment ? `<p class="muted small" style="margin:6px 0 0">Dealer payment esti
 <div style="margin-top:10px">${ui.availability(u)}</div>
 <div class="buy-cta">${leadBtn('quote', 'Get My Out-the-Door Price', 'btn btn-primary wide', { unit: u })}${textBtn('btn btn-ghost', 'Text Byron', { unit: u })}${callBtn('btn btn-ghost', 'Call Byron', { unit: u })}${leadBtn('availability', 'Check Availability', 'btn btn-ghost', { unit: u })}${leadBtn('visit', 'Schedule a Visit', 'btn btn-ghost', { unit: u })}${leadBtn('financing', 'Ask About Financing', 'btn btn-ghost wide', { unit: u })}</div>
 <p class="otd-note">Out-the-door means the whole number: price, tax, title and registration for your ZIP. Byron works it up himself and sends it to you.</p>
+${unitTools(u)}
 <dl class="kv">${kv.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
 <div class="at">${ui.ICON.pin.replace('<svg', '<svg width="20" height="20" style="flex:none;color:var(--blue-hi)"')}<div><b style="color:var(--text)">Within reach — Byron can get to this unit easily</b><br>Sold by ${esc(D.locationName)}, ${esc(D.street)}, ${D.city}, ${D.region} ${D.zip}.<br>Your salesperson: Byron Green.</div></div>
 </aside></div>

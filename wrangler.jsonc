@@ -18,6 +18,9 @@
   "triggers": { "crons": ["*/30 * * * *"] },
   // Cloudflare Workers AI: the safety check on community posts (holds hostile posts for review).
   "ai": { "binding": "AI" },
+  // Optional: private storage for trade-in photos. Create an R2 bucket, then uncomment. Without it the
+  // trade-in form simply has no photo field (see docs/SHOPPING-TOOLS.md).
+  // "r2_buckets": [{ "binding": "TRADE_PHOTOS", "bucket_name": "ridewithbyron-trade-photos" }],
   // The site's real address. The bare domain redirects to it, and it is what Google is told to index.
   "vars": { "SITE_URL": "https://www.ridewithbyron.com", "GOOGLE_TAG_ID": "GTM-5MZLQ5V8", "COMMUNITY_ENABLED": "false" }
   // Secrets (Settings → Variables and Secrets): ADMIN_PASSWORD (required);

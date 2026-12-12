@@ -58,6 +58,14 @@ const SCHEMA = [
   // Specs/features read from dealer unit pages, one row per year|make|model, shared by every unit of that model.
   // What a buyer adds to a quote or visit request, kept beside the lead (a separate table: no change to `leads`).
   `CREATE TABLE IF NOT EXISTS lead_extra (lead_id INTEGER PRIMARY KEY, zip TEXT, trade_in TEXT, unit_status TEXT, visit_day TEXT, visit_window TEXT)`,
+  // Price-drop alerts a buyer asked for on one unit (explicit opt-in; one active alert per unit and phone).
+  `CREATE TABLE IF NOT EXISTS price_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE, guid TEXT NOT NULL, stock_number TEXT, vehicle TEXT,
+     name TEXT, phone_e164 TEXT NOT NULL, base_price INTEGER NOT NULL, last_price INTEGER NOT NULL, status TEXT NOT NULL, consent_text TEXT,
+     created_at TEXT, notified_at TEXT, ended_at TEXT, notices INTEGER DEFAULT 0, ip_hash TEXT)`,
+  `CREATE INDEX IF NOT EXISTS price_alerts_unit ON price_alerts(guid, phone_e164, status)`,
+  // Private files sent with a lead (trade-in photos). The file itself lives in the R2 bucket; this is the index.
+  `CREATE TABLE IF NOT EXISTS lead_files (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, key TEXT NOT NULL, type TEXT, size INTEGER, created_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS lead_files_lead ON lead_files(lead_id)`,
   // Legacy (v1): one page per year/make/model, shared across units. No longer read or written — it mixed
   // one unit's stock number, color and equipment into its siblings. Left in place so nothing is destroyed.
   `CREATE TABLE IF NOT EXISTS model_details (k TEXT PRIMARY KEY, ok INTEGER DEFAULT 0, attempts INTEGER DEFAULT 0, fetched_at TEXT, seats INTEGER, source_url TEXT, data TEXT)`,
