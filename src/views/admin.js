@@ -11,7 +11,7 @@ const pill = (text, kind = '') => `<span class="pill ${kind}">${esc(text)}</span
 const STATUS_KIND = { success: 'ok', partial: 'warn', failed: 'bad', blocked: 'bad', running: 'warn', skipped: '' };
 
 function shell(title, active, csrf, body) {
-  const tabs = [['/admin', 'Overview'], ['/admin/inventory', 'Inventory'], ['/admin/leads', 'Leads'], ['/admin/community', 'Community'], ['/admin/traffic', 'Traffic'], ['/admin/content', 'Content'], ['/admin/logs', 'Sync logs']].filter(([h]) => h !== '/admin/community' || config.communityEnabled);
+  const tabs = [['/admin', 'Overview'], ['/admin/inventory', 'Inventory'], ['/admin/reconcile', 'Accuracy'], ['/admin/leads', 'Leads'], ['/admin/community', 'Community'], ['/admin/traffic', 'Traffic'], ['/admin/content', 'Content'], ['/admin/logs', 'Sync logs']].filter(([h]) => h !== '/admin/community' || config.communityEnabled);
   return layout({
     bare: true, noindex: true, title: `${title} · Admin · RideWithByron`, path: '/admin',
     body: `<div class="wrap adm"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><a href="/" style="width:210px;display:block">${logo('a')}</a>
@@ -62,7 +62,7 @@ ${cooling ? `<div class="notice bad">The dealership site returned an anti-bot ch
 <div class="stat"><b>${counts.other_location || 0}</b><span>Excluded: other locations</span></div>
 <div class="stat"><b>${counts.catalog || 0}</b><span>Excluded: catalog (not in stock)</span></div>
 <div class="stat"><b>${runs[0] && runs[0].source_count != null ? runs[0].source_count : '—'}</b><span>Records read on last sync</span></div>
-<div class="stat"><b>${det.have} / ${det.models}</b><span>Models with specs &amp; features${det.blockedUntil && new Date(det.blockedUntil) > new Date() ? '<br>paused until ' + esc(dt(det.blockedUntil)) : det.have < det.models ? '<br>filling in a few every 30 min' : ''}</span></div>
+<div class="stat"><b style="color:${det.conflicts ? 'var(--warn)' : 'inherit'}">${det.have} / ${det.units}</b><span>Units with their own verified specs${det.conflicts ? `<br><a href="/admin/reconcile">${det.conflicts} need a look</a>` : ''}${det.blockedUntil && new Date(det.blockedUntil) > new Date() ? '<br>paused until ' + esc(dt(det.blockedUntil)) : det.pending ? `<br>${det.pending} pending · a few every 30 min` : ''}</span></div>
 <div class="stat"><b>${(counts.unavailable || 0) + (counts.removed || 0)}</b><span>Sold / removed (hidden)</span></div>
 
 </div>
@@ -82,6 +82,42 @@ ${quarantined.length ? `<p class="muted small">These units were found but their 
 
 <h2>Recent errors</h2>
 ${errors.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>When</th><th>Area</th><th>Message</th></tr></thead><tbody>${errors.map((e) => `<tr><td>${esc(dt(e.at))}</td><td>${esc(e.scope)}</td><td>${esc(e.message)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No errors logged.</p>'}`);
+}
+
+/** Accuracy report: read-only reconciliation (see src/reconcile.js). */
+function reconcileAdmin(csrf, r, flash) {
+  const c = r.counts, cmp = r.comparison, d = r.details;
+  const tbl = (rows, cols) => (rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map(([h]) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 200).map((x) => `<tr>${cols.map(([, f]) => `<td>${f(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${rows.length > 200 ? `<p class="muted small">${rows.length - 200} more in the JSON report.</p>` : ''}` : '<p class="muted small">None.</p>');
+  const unit = ['Unit', (x) => `${esc(x.title || x.guid)}<br><span class="small muted">${esc(x.guid)}</span>`];
+  const stock = ['Stock', (x) => esc(x.stock || '—')];
+  const usd = (v) => (typeof v === 'number' ? money(v) : esc(v == null ? 'not published' : String(v)));
+  return shell('Accuracy', '/admin/reconcile', csrf, `
+${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}
+<h2 style="margin-top:0">Accuracy report</h2>
+<p class="muted small">Read-only. Source: ${esc(r.source.mode)} on <b>${esc(r.source.host)}</b> · last successful sync ${esc(r.source.lastSuccessfulSync ? ago(r.source.lastSuccessfulSync) : 'never')} · <a href="/admin/reconcile.json">download JSON</a></p>
+<div class="stats">
+<div class="stat"><b>${c.sourceRecordsLastRun ?? '—'}</b><span>Records in the last source read</span></div>
+<div class="stat"><b>${c.public}</b><span>Public on the site</span></div>
+<div class="stat"><b>${c.hiddenByAdmin}</b><span>Hidden by you (intentional)</span></div>
+<div class="stat"><b style="color:${c.expiredNotShown || c.staleButShown ? 'var(--warn)' : 'inherit'}">${c.staleButShown} / ${c.expiredNotShown}</b><span>Stale but shown / expired and not shown</span></div>
+<div class="stat"><b>${d.have} / ${d.units}</b><span>Units with their own verified page${d.pending ? `<br>${d.pending} pending` : ''}</span></div>
+</div>
+<h3>Comparison with the main dealer site (Florence view)</h3>
+${cmp.status === 'complete' ? `<div class="notice ${cmp.equivalent ? 'ok' : 'bad'}"><b>${cmp.equivalent ? 'Same set of units.' : 'Differences found.'}</b> Main site read ${esc(dt(cmp.readAt))}: ${cmp.referenceRecords} records, ${cmp.referenceFlorence} Florence, ${cmp.referenceOtherStores} other stores${cmp.referenceUnverifiable ? `, ${cmp.referenceUnverifiable} unverifiable` : ''}${cmp.duplicateIds.length ? `, ${cmp.duplicateIds.length} repeated ids` : ''}. This site: ${cmp.siteVerifiedFlorence}. In both: ${cmp.inBoth}.</div>
+<h4>On the main site’s Florence view, not on this site (${cmp.missingFromSite.length})</h4>${tbl(cmp.missingFromSite, [unit, stock, ['Why', (x) => esc(x.reason)]])}
+<h4>On this site, not on the main site’s Florence view (${cmp.extraOnSite.length})</h4>${tbl(cmp.extraOnSite, [unit, stock, ['Why', (x) => esc(x.reason)]])}
+<h4>Stock number differences (${cmp.stockDifferences.length})</h4>${tbl(cmp.stockDifferences, [unit, stock, ['Main site', (x) => esc(x.reference || '—')]])}
+<h4>Price differences (${cmp.priceDifferences.length})</h4>${tbl(cmp.priceDifferences, [unit, stock, ['This site', (x) => usd(x.price)], ['Main site', (x) => usd(x.reference)]])}`
+    : `<div class="notice ${cmp.status === 'unverified' ? 'bad' : 'info'}">${cmp.status === 'unverified' ? '<b>Unverified.</b> ' : ''}${esc(cmp.note)}</div>`}
+<form method="post" action="/admin/reconcile/compare" style="margin:10px 0 24px"><input type="hidden" name="_csrf" value="${csrf}"><button class="mini">Compare with the main dealer site now</button> <span class="muted small">One read of the dealer’s public inventory search. Changes nothing.</span></form>
+<h3>One stock number on two units (${r.stockConflicts.length})</h3>${tbl(r.stockConflicts, [['Stock', (x) => esc(x.stock)], ['Units', (x) => x.units.map((u) => esc(`${u.title} (${u.guid})`)).join('<br>')]])}
+<h3>Dealer page didn’t match the unit — details withheld (${r.pageConflicts.length})</h3>${tbl(r.pageConflicts, [unit, stock, ['Problem', (x) => esc(x.problem || '')], ['', (x) => `<form class="inline" method="post" action="/admin/details/refresh"><input type="hidden" name="_csrf" value="${csrf}"><input type="hidden" name="guid" value="${esc(x.guid)}"><button class="mini">Re-read</button></form>`]])}
+<h3>Dealer page couldn’t be read (${r.pageErrors.length})</h3>${tbl(r.pageErrors, [unit, stock, ['Problem', (x) => esc(x.problem || '')]])}
+<h3>Unit page and inventory record disagree on price (${r.priceDifferences.length})</h3>${tbl(r.priceDifferences, [unit, stock, ['Inventory record', (x) => usd(x.inventoryPrice)], ['Unit page', (x) => usd(x.pagePrice)], ['Shown to shoppers', (x) => usd(x.shown)]])}
+<h3>Equipment claims held back for review (${r.equipmentFlags.length})</h3>${tbl(r.equipmentFlags, [unit, stock, ['Contradiction', (x) => esc(x.flag)]])}
+<h3>Hidden by you (${r.hiddenByAdmin.length})</h3>${tbl(r.hiddenByAdmin, [unit, stock])}
+<h3>Expired — not re-verified in ${config.source.hideAfterHours} h, not shown (${r.expired.length})</h3>${tbl(r.expired, [unit, stock, ['Last verified', (x) => esc(x.lastVerified ? ago(x.lastVerified) : 'never')]])}
+${r.legacySharedDetails ? `<p class="muted small">Before the repair, ${r.legacySharedDetails.unitsThatHadSharedDetails} in-stock units showed a page shared by year/make/model; for ${r.legacySharedDetails.ofWhichBorrowedFromAnotherUnit} of them it was another unit’s page. That table is no longer read.</p>` : ''}`);
 }
 
 async function inventoryAdmin(csrf, q) {
@@ -165,4 +201,4 @@ async function logs(csrf, q) {
 <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Time</th><th>Level</th><th>Unit</th><th>Message</th></tr></thead><tbody>${rows.map((r) => `<tr><td style="white-space:nowrap">${esc(dt(r.at))}</td><td>${pill(r.level, r.level === 'error' ? 'bad' : r.level === 'warn' ? 'warn' : '')}</td><td class="small muted">${esc((r.guid || '').slice(0, 8))}</td><td>${esc(r.message)}</td></tr>`).join('') || '<tr><td colspan="4">No log entries.</td></tr>'}</tbody></table></div>`);
 }
 
-export { shell, login, overview, inventoryAdmin, leadsAdmin, traffic, contentAdmin, logs };
+export { reconcileAdmin, shell, login, overview, inventoryAdmin, leadsAdmin, traffic, contentAdmin, logs };

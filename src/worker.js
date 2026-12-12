@@ -12,7 +12,8 @@ import * as inv from './inventory.js';
 import * as leads from './leads.js';
 import * as sec from './security.js';
 import { runSync, syncHealth } from './sync/engine.js';
-import { runDetails } from './sync/details.js';
+import { runDetails, requestRefresh } from './sync/details.js';
+import * as reconcile from './reconcile.js';
 import * as pages from './views/pages.js';
 import * as admin from './views/admin.js';
 import { LANDING, bySlug } from './seo.js';
@@ -296,6 +297,8 @@ async function adminRoutes(request, url, adminEnv = {}) {
     if (path === '/admin/inventory') return page(await admin.inventoryAdmin(csrf, query(url)));
     if (path === '/admin/leads') return page(await admin.leadsAdmin(csrf, query(url), flash));
     if (path === '/admin/traffic') return page(await admin.traffic(csrf));
+    if (path === '/admin/reconcile') return page(admin.reconcileAdmin(csrf, await reconcile.report(), flash));
+    if (path === '/admin/reconcile.json') return new Response(JSON.stringify(await reconcile.report(), null, 2), { headers: { ...noStore, 'Content-Type': 'application/json; charset=utf-8' } });
     if (path === '/admin/content') return page(admin.contentAdmin(csrf, flash));
     if (path === '/admin/logs') return page(await admin.logs(csrf, query(url)));
     if (path === '/admin/community') return page(communityAdmin(csrf, { ...(await community.adminData()), ai: !!adminEnv.AI, turnstile: !!config.turnstile.secret }, flash, admin.shell));
@@ -315,6 +318,12 @@ async function adminRoutes(request, url, adminEnv = {}) {
   if (path === '/admin/logout') return redirect(request, '/admin/login', 303, { ...noStore, 'Set-Cookie': sec.clearCookie() });
   if (path === '/admin/sync/pause') { await setSetting('sync_paused', true); return to('/admin', 'Synchronization suspended.'); }
   if (path === '/admin/sync/resume') { await setSetting('sync_paused', false); await setSetting('sync_blocked_until', null); return to('/admin', 'Synchronization resumed.'); }
+  if (path === '/admin/reconcile/compare') {
+    // One read of the dealer's public search, at most every 10 minutes; nothing is written to the catalog.
+    if (await overLimit('reconcile', 'admin', 1, 600)) return to('/admin/reconcile', 'A comparison was run in the last 10 minutes — try again shortly.');
+    return page(admin.reconcileAdmin(csrf, await reconcile.report({ compare: true })));
+  }
+  if (path === '/admin/details/refresh') { if (/^[0-9a-f-]{36}$/.test(String(b.guid || ''))) await requestRefresh(String(b.guid)); return to('/admin/reconcile', 'That unit’s dealer page will be read again on the next run.'); }
   if (path === '/admin/sync/run') {
     if (getSetting('sync_paused', false)) return to('/admin', 'Synchronization is suspended — resume it first.');
     const r = await runSync({ trigger: 'manual' });
@@ -413,7 +422,7 @@ export default {
     try { const r = await runSync({ trigger: 'schedule' }); console.log(`[sync] ${r.status}: ${r.message}`); } catch (e) { await logError('sync-scheduler', e); }
     try { await leads.runOutbox(); } catch (e) { await logError('outbox', e); }
     try { await community.settlePosts(); } catch (e) { await logError('community', e); }
-    // Specs and features for models that don't have them yet (a few dealer pages per run).
-    try { const d = await runDetails({ max: 4 }); if (d.status !== 'ok' || d.tried) console.log(`[details] ${d.status}: ${d.message || `${d.done}/${d.tried} models`}`); } catch (e) { await logError('details', e); }
+    // Each unit's own dealer page, for units that don't have verified details yet (a few pages per run).
+    try { const d = await runDetails(); if (d.status !== 'ok' || d.tried) console.log(`[details] ${d.status}: ${d.message || `${d.done} verified, ${d.conflicts} mismatched, ${d.failed} failed of ${d.tried} unit pages`}`); } catch (e) { await logError('details', e); }
   },
 };

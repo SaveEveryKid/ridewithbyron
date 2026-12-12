@@ -91,8 +91,20 @@ export async function runSync(opts = {}) {
     let units;
     try { units = usingFeed ? await feed.fetchFeed(opts.fetchImpl) : await search.fetchAll(opts.fetchImpl); }
     catch (e) { if (e instanceof search.SourceChallenge) { e.challenge = true; } throw e; }
-    stats.source_count = units.length;
     if (!units.length) throw new Error('Source returned zero units — refusing to clear inventory');
+    // The read must be internally consistent before anything is applied. A record with no id, or one id
+    // carrying two different machines, means the read is damaged: nothing is changed and nothing is re-verified.
+    const byId = new Map();
+    let repeats = 0;
+    for (const u of units) {
+      if (!u.guid) throw new Error(`Source record without a unit id (${u.title || 'untitled'} #${u.stockNumber || '?'}) — read not applied`);
+      const first = byId.get(u.guid);
+      if (!first) { byId.set(u.guid, u); continue; }
+      if (hashOf(first) !== hashOf(u)) throw new Error(`Source returned unit id ${u.guid} twice with different data (#${first.stockNumber || '?'} / #${u.stockNumber || '?'}) — read not applied`);
+      repeats++; // the very same record twice is harmless
+    }
+    units = [...byId.values()];
+    stats.source_count = units.length;
 
     const known = new Map((await q.all('SELECT guid,status,content_hash,price,title,stock_number,slug,first_seen,first_active,last_verified FROM units')).map((u) => [u.guid, u]));
     const prevActive = [...known.values()].filter((u) => u.status === 'active').length;
@@ -104,8 +116,17 @@ export async function runSync(opts = {}) {
     const writes = [];
     const seen = new Set();
     const slugs = new Set([...known.values()].map((u) => u.slug).filter(Boolean));
+    if (repeats) log('warn', `${repeats} identical repeated record(s) in the source read were ignored.`);
+    // Two different Florence units claiming one stock number: both stay listed (each is a verified record),
+    // and the clash is reported so it can be raised with the dealership.
+    const stockSeen = new Map();
     for (const { u, cls } of results) {
-      if (!u.guid || seen.has(u.guid)) { stats.errors++; log('error', `Record skipped (missing or duplicate id): ${u.title || ''}`); continue; }
+      if (cls.status !== 'active' || !u.stockNumber) continue;
+      const k = u.stockNumber.toUpperCase();
+      if (stockSeen.has(k)) log('warn', `Stock number ${u.stockNumber} is on two Florence units (${stockSeen.get(k)} and ${u.guid})`, u.guid);
+      else stockSeen.set(k, u.guid);
+    }
+    for (const { u, cls } of results) {
       seen.add(u.guid);
       const { row, ch } = planUnit(u, cls, known.get(u.guid) || null, t, log);
       if (row) {

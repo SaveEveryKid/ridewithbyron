@@ -2,38 +2,51 @@
 import { config } from './config.js';
 import { q } from './db.js';
 import { slugify } from './sync/taxonomy.js';
-import { MODEL_KEY_SQL } from './sync/details.js';
+import { DETAILS_VERSION } from './sync/details.js';
+import { unitEvidence, LABELS } from './evidence.js';
 
 // Public = verified Florence + in stock on last check + verified recently + not hidden by admin.
 const PUBLIC_WHERE = `u.status='active' AND u.last_verified >= @hideCutoff AND COALESCE(o.hidden,0)=0`;
 const base = () => ({ hideCutoff: new Date(Date.now() - config.source.hideAfterHours * 3600e3).toISOString() });
-// Model details (specs, features) are joined in by year|make|model; see sync/details.js.
-const JOINS = `FROM units u LEFT JOIN overrides o ON o.guid=u.guid LEFT JOIN model_details m ON m.k = ${MODEL_KEY_SQL} AND m.ok=1`;
-const SEATS = 'COALESCE(u.seats, m.seats)';
-const SELECT = `SELECT u.*, COALESCE(o.featured,0) featured, o.badge, o.note, m.data mdata, m.seats mseats ${JOINS}`;
+// A unit's details come only from its own row in unit_details: its own dealer page, verified against its
+// unit id, stock number and VIN, read by the current parser. There is no join by year/make/model — the
+// legacy model_details table (which shared one unit's page with its siblings) is never read.
+const JOINS = `FROM units u LEFT JOIN overrides o ON o.guid=u.guid LEFT JOIN unit_details d ON d.guid=u.guid AND d.v=${DETAILS_VERSION} AND d.status='ok'`;
+const SEATS = 'COALESCE(u.seats, d.seats)';
+// The dealer's page for this exact record says "Get Price": no offer is shown, whatever else we hold.
+const PRICE = `CASE WHEN d.price_hidden=1 AND d.unit_hash IS u.content_hash THEN NULL ELSE u.price END`;
+const COLS = `u.*, ${PRICE} price_eff, ${SEATS} seats_eff, COALESCE(o.featured,0) featured, o.badge, o.note, d.summary dsummary, d.unit_hash dhash`;
+const SELECT = `SELECT ${COLS} ${JOINS}`;
+const parse = (s, fallback) => { try { return s ? JSON.parse(s) : fallback; } catch { return fallback; } };
 
 function hydrate(row) {
   if (!row) return null;
-  let data = {};
-  try { data = row.data ? JSON.parse(row.data) : {}; } catch { data = {}; }
-  // Fill in what the inventory search doesn't carry, from the model's details page.
-  if (row.mdata) {
-    try {
-      const m = JSON.parse(row.mdata);
-      if (!(data.specs || []).length) data.specs = m.specs || [];
-      if (!(data.features || []).length) data.features = m.features || [];
-      if (!(data.options || []).length) data.options = m.options || [];
-      const k = data.keySpecs || {};
-      data.keySpecs = { ...m.keySpecs, ...Object.fromEntries(Object.entries(k).filter(([, v]) => v != null)) };
-      // A manufacturer's description applies to every unit of the model; a dealer's note about one unit only to that unit.
-      if (!data.description && m.description && (m.shared || m.guid === row.guid)) data.description = m.description;
-    } catch { /* ignore a damaged details row */ }
-  }
-  row = { ...row, seats: row.seats ?? row.mseats ?? null, mdata: undefined };
+  const data = parse(row.data, {});
+  const details = parse(row.dsummary, null);          // this unit's own verified page (summary), or null
+  // Nothing unit-specific is ever taken from another record: specs, features and options start empty
+  // and are filled only by loadDetails() from this unit's own page.
+  data.specs = []; data.features = []; data.options = [];
+  data.keySpecs = { ...((details && details.keySpecs) || {}), ...Object.fromEntries(Object.entries(data.keySpecs || {}).filter(([, v]) => v != null)) };
+  if (!data.dealerNote && details && details.dealerNote) data.dealerNote = details.dealerNote;
+  const price = row.price_eff ?? null;
+  const pageCurrent = !!details && row.dhash === row.content_hash;   // the page was read for the record as it stands now
+  const pp = (pageCurrent && details.price) || {};
+  // Reference figures, kept apart from the offer: the dealer's "retail price" beside a published price,
+  // or the manufacturer's MSRP when the dealer withholds the price. Neither is ever shown as the offer.
+  const retail = price != null && row.msrp && row.msrp > price ? row.msrp : null;
+  const listMsrp = price == null ? (data.listMsrp ?? (row.price == null ? row.msrp : null) ?? null) : null;
+  const u = {
+    ...row, data, details, price, retail, listMsrp, msrp: retail,
+    seats: row.seats_eff ?? null,
+    on_sale: price != null && (row.on_sale || (pp.amount === price && /sale/i.test(pp.flag || ''))) ? 1 : 0,
+    payment: price != null && pp.amount === price ? pp.payment || null : null,
+    dsummary: undefined, price_eff: undefined, seats_eff: undefined, dhash: undefined,
+  };
+  const ev = unitEvidence(u);
   const staleCutoff = Date.now() - config.source.staleAfterMinutes * 60000;
   const images = data.images || [];
   return {
-    ...row, data,
+    ...u, features: ev.features.map((f) => f.label), evidence: ev,
     images,
     thumb: images[0] ? images[0].replace(/(\.\w+)$/, '_480px$1') : null,
     stale: !row.last_verified || new Date(row.last_verified).getTime() < staleCutoff,
@@ -42,11 +55,26 @@ function hydrate(row) {
   };
 }
 
+/** Add the full spec tables / description from the unit's own page (unit pages only — lists don't need them). */
+async function loadDetails(u) {
+  if (!u) return u;
+  const r = await q.get('SELECT v,status,problem,fetched_at,data FROM unit_details WHERE guid=?', [u.guid]);
+  u.detailState = !r || r.v !== DETAILS_VERSION ? 'pending' : r.status;   // ok | conflict | error | pending
+  if (r && r.v === DETAILS_VERSION && r.status === 'ok') {
+    const d = parse(r.data, {});
+    u.data.specs = d.specs || []; u.data.features = d.features || []; u.data.options = d.options || [];
+    u.data.headline = d.headline || null;
+    if (!u.data.description) u.data.description = d.description || null;
+    u.detailsAt = r.fetched_at;
+  }
+  return u;
+}
+
 const SORTS = {
   featured: 'featured DESC, u.first_active DESC, u.year DESC',
   newest: 'u.first_active DESC, u.year DESC',
-  'price-asc': 'CASE WHEN u.price IS NULL THEN 1 ELSE 0 END, u.price ASC',
-  'price-desc': 'CASE WHEN u.price IS NULL THEN 1 ELSE 0 END, u.price DESC',
+  'price-asc': `CASE WHEN (${PRICE}) IS NULL THEN 1 ELSE 0 END, ${PRICE} ASC`,
+  'price-desc': `CASE WHEN (${PRICE}) IS NULL THEN 1 ELSE 0 END, ${PRICE} DESC`,
   'year-desc': 'u.year DESC, u.title ASC',
   'year-asc': 'u.year ASC, u.title ASC',
 };
@@ -65,19 +93,8 @@ function parseFilters(q = {}) {
   };
 }
 
-// "Available features" are detected from text the source itself publishes for the unit.
-const FEATURES = {
-  'Power Steering': /\b(eps|power steering)\b/i,
-  'Enclosed Cab': /\b(northstar|enclosed cab|full cab|cab system)\b/i,
-  'Heat & A/C': /\b(heat(ing)? (and|&) (air|a\/c)|hvac|air conditioning)\b/i,
-  'Winch': /\bwinch\b/i,
-  'Ride Command': /ride command/i,
-  'Roof': /\broof\b/i,
-  'Crew / 4+ Seats': /\bcrew\b/i,
-  'Trailer Included': /trailer/i,
-};
-const featureText = (u) => [u.title, u.model_type, (u.data && u.data.description) || '', ...(((u.data && u.data.features) || []).flatMap((g) => g.items))].join(' \n ');
-const unitFeatures = (u) => Object.keys(FEATURES).filter((k) => FEATURES[k].test(featureText(u)));
+// Equipment labels: one rule set (evidence.js) for badges, the Features filter and its counts.
+const unitFeatures = (u) => (u.features ? u.features : unitEvidence(u).features.map((f) => f.label));
 
 async function search(filters, { pageSize = 24 } = {}) {
   const f = filters;
@@ -87,9 +104,9 @@ async function search(filters, { pageSize = 24 } = {}) {
   eq('u.make', 'make', f.make); eq('u.family', 'family', f.family); eq('u.vtype', 'type', f.type);
   eq('u.condition', 'condition', f.condition); eq('u.model', 'model', f.model);
   if (f.year) { where.push('u.year=@year'); p.year = f.year; }
-  if (f.minPrice != null) { where.push('u.price >= @minPrice'); p.minPrice = f.minPrice; }
-  if (f.maxPrice != null) { where.push('u.price <= @maxPrice'); p.maxPrice = f.maxPrice; }
-  if (f.seats) { where.push(f.seats >= 6 ? `${SEATS} >= 6` : `${SEATS} = @seats`); if (f.seats < 6) p.seats = f.seats; }
+  if (f.minPrice != null) { where.push(`${PRICE} >= @minPrice`); p.minPrice = f.minPrice; }
+  if (f.maxPrice != null) { where.push(`${PRICE} <= @maxPrice`); p.maxPrice = f.maxPrice; }
+  if (f.seats) { where.push(`${SEATS} = @seats`); p.seats = f.seats; }   // exact: 6 means six, not six-or-more
   if (f.sale) where.push('u.on_sale=1');
   if (f.q) {
     f.q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6).forEach((tok, i) => {
@@ -98,7 +115,7 @@ async function search(filters, { pageSize = 24 } = {}) {
     });
   }
   let rows = (await q.all(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY ${SORTS[f.sort]}`, p)).map(hydrate);
-  if (f.feature && FEATURES[f.feature]) rows = rows.filter((u) => FEATURES[f.feature].test(featureText(u)));
+  if (f.feature && LABELS.includes(f.feature)) rows = rows.filter((u) => u.features.includes(f.feature));
   const total = rows.length;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.min(f.page, pages);
@@ -107,7 +124,10 @@ async function search(filters, { pageSize = 24 } = {}) {
 
 /** Facet values + counts from what is actually in stock at Florence right now. */
 async function facets() {
-  const rows = await q.all(`SELECT u.make,u.family,u.vtype,u.condition,u.year,${SEATS} seats,u.price,u.model ${JOINS} WHERE ${PUBLIC_WHERE}`, base());
+  const rows = await q.all(`SELECT u.make,u.family,u.vtype,u.condition,u.year,${SEATS} seats,${PRICE} price,u.model,u.model_type,json_extract(u.data,'$.dealerNote') dealerNote,json_extract(d.summary,'$.evidence') ev ${JOINS} WHERE ${PUBLIC_WHERE}`, base());
+  // Feature counts use the very same evidence rules as the badges and the filter.
+  const featN = new Map();
+  for (const r of rows) for (const f of unitEvidence({ ...r, details: { evidence: parse(r.ev, {}) } }).features) featN.set(f.label, (featN.get(f.label) || 0) + 1);
   const count = (key) => {
     const m = new Map();
     for (const r of rows) if (r[key] != null && r[key] !== '') m.set(r[key], (m.get(r[key]) || 0) + 1);
@@ -120,7 +140,7 @@ async function facets() {
     makes: count('make').sort(by), families: count('family').sort(by), types: count('vtype').sort(by),
     conditions: count('condition').sort(by), years: count('year').sort((a, b) => b.value - a.value),
     seats: count('seats').sort((a, b) => a.value - b.value),
-    features: Object.keys(FEATURES),
+    features: LABELS.filter((l) => featN.get(l)).map((value) => ({ value, n: featN.get(value) })),
     priceMin: prices.length ? Math.min(...prices) : null, priceMax: prices.length ? Math.max(...prices) : null,
     polarisFamilies: (() => {
       const m = new Map();
@@ -130,8 +150,8 @@ async function facets() {
   };
 }
 
-const getBySlug = async (slug) => hydrate(await q.get(`${SELECT} WHERE u.slug=?`, [slug]));
-const getByGuid = async (guid) => hydrate(await q.get(`${SELECT} WHERE u.guid=?`, [guid]));
+const getBySlug = async (slug) => loadDetails(hydrate(await q.get(`${SELECT} WHERE u.slug=?`, [slug])));
+const getByGuid = async (guid) => loadDetails(hydrate(await q.get(`${SELECT} WHERE u.guid=?`, [guid])));
 const isPublic = async (u) => !!u && u.status === 'active' && !u.hidden &&
   (await q.get(`SELECT 1 ok FROM units u LEFT JOIN overrides o ON o.guid=u.guid WHERE u.guid=@g AND ${PUBLIC_WHERE}`, { g: u.guid, ...base() })) !== undefined;
 
@@ -148,7 +168,7 @@ const featured = async (n = 8) => {
 };
 const latest = (n = 8) => list('', 'u.first_active DESC, u.year DESC', n);
 const related = (u, n = 4) => list('u.guid != @g AND (u.family = @fam OR (u.make = @make AND u.vtype = @vt) OR u.vtype = @vt2)',
-  'CASE WHEN u.family=@fam2 THEN 0 WHEN u.make=@make2 THEN 1 ELSE 2 END, ABS(COALESCE(u.price,0)-@price)', n,
+  'CASE WHEN u.family=@fam2 THEN 0 WHEN u.make=@make2 THEN 1 ELSE 2 END, ABS(COALESCE(u.price,0)-@price), u.guid', n,
   { g: u.guid, fam: u.family || '', make: u.make || '', vt: u.vtype || '', vt2: u.vtype || '', fam2: u.family || '', make2: u.make || '', price: u.price || 0 });
 /** Lightweight list for the sitemap (no JSON payloads). */
 const publicUrls = async () => q.all(`SELECT u.slug, u.last_changed, u.last_verified FROM units u LEFT JOIN overrides o ON o.guid=u.guid WHERE ${PUBLIC_WHERE} ORDER BY u.first_active DESC LIMIT 5000`, base());

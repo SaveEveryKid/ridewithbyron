@@ -56,7 +56,12 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS community_blocks (who TEXT PRIMARY KEY, at TEXT, note TEXT)`,
   `CREATE TABLE IF NOT EXISTS community_submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, name TEXT, contact TEXT, url TEXT, note TEXT, status TEXT)`,
   // Specs/features read from dealer unit pages, one row per year|make|model, shared by every unit of that model.
+  // Legacy (v1): one page per year/make/model, shared across units. No longer read or written — it mixed
+  // one unit's stock number, color and equipment into its siblings. Left in place so nothing is destroyed.
   `CREATE TABLE IF NOT EXISTS model_details (k TEXT PRIMARY KEY, ok INTEGER DEFAULT 0, attempts INTEGER DEFAULT 0, fetched_at TEXT, seats INTEGER, source_url TEXT, data TEXT)`,
+  // Details from each unit's own dealer page, kept only after the page proves it is that unit (see sync/details.js).
+  `CREATE TABLE IF NOT EXISTS unit_details (guid TEXT PRIMARY KEY, v INTEGER NOT NULL, status TEXT NOT NULL, attempts INTEGER DEFAULT 0, fetched_at TEXT,
+     unit_hash TEXT, page_stock TEXT, page_vin TEXT, problem TEXT, seats INTEGER, price_hidden INTEGER DEFAULT 0, source_url TEXT, summary TEXT, data TEXT)`,
 ];
 
 let d1 = null;

@@ -122,7 +122,7 @@ ${sel('condition', 'New or used', fac.conditions.map((c) => ({ ...c, label: c.va
 ${sel('year', 'Year', fac.years, f.year || '', 'Any year')}
 <div class="two"><label class="f">Min price<input name="minPrice" inputmode="numeric" placeholder="$" value="${f.minPrice ?? ''}"></label><label class="f">Max price<input name="maxPrice" inputmode="numeric" placeholder="$" value="${f.maxPrice ?? ''}"></label></div>
 ${fac.seats.length ? sel('seats', 'Seating', fac.seats.map((s) => ({ value: s.value, label: `${s.value} seat${s.value === 1 ? '' : 's'}`, n: s.n })), f.seats || '', 'Any seating') : ''}
-${sel('feature', 'Features', fac.features.map((x) => ({ value: x })), f.feature, 'Any features')}
+${fac.features.length ? sel('feature', 'Features', fac.features.map((x) => ({ value: x.value, n: x.n })), f.feature, 'Any features') : ''}
 <label class="check" style="font-size:.9rem;color:var(--text);align-items:center"><input type="checkbox" name="sale" value="1"${f.sale ? ' checked' : ''}><span>On sale only</span></label>
 <input type="hidden" name="sort" value="${esc(f.sort)}">
 <button class="btn btn-primary btn-block" type="submit">Apply filters</button>
@@ -177,13 +177,14 @@ async function unitPage(u) {
   const d = u.data || {};
   const k = d.keySpecs || {};
   const rel = await inv.related(u, 4);
-  const feats = inv.unitFeatures(u);
+  const feats = u.features || [];
+  const det = u.details || {};
   const imgs = u.images;
   const gallery = imgs.length ? `<div class="gal" data-gallery><div class="gal-main"><div class="gal-track" data-track tabindex="0" aria-label="Photo gallery">${imgs.map((src, i) => `<img src="${esc(i === 0 ? src : src.replace(/(\.\w+)$/, '_480px$1'))}" ${i === 0 ? 'fetchpriority="high"' : `data-full="${esc(src)}" loading="lazy"`} alt="${esc(u.title)} — photo ${i + 1} of ${imgs.length}" width="1200" height="900" decoding="async" data-ph>`).join('')}</div>
 ${imgs.length > 1 ? `<button class="gal-nav prev" data-prev aria-label="Previous photo">‹</button><button class="gal-nav next" data-next aria-label="Next photo">›</button><span class="gal-count"><span data-idx>1</span> / ${imgs.length}</span>` : ''}</div>
 ${imgs.length > 1 ? `<div class="thumbs">${imgs.map((src, i) => `<button data-go="${i}" aria-label="Photo ${i + 1}"${i === 0 ? ' aria-current="true"' : ''}><img src="${esc(src.replace(/(\.\w+)$/, '_480px$1'))}" alt="" loading="lazy" width="84" height="63"></button>`).join('')}</div>` : ''}</div>`
     : '<div class="gal-main"><span class="noimg">Photos coming soon — text Byron and he’ll send pictures.</span></div>';
-  const kv = [['Stock #', u.stock_number], ['Condition', u.condition === 'Used' ? 'Pre-owned' : u.condition], ['Year', u.year], ['Make', u.make], ['Model', u.model], ['Type', u.model_type || u.vtype], ['Color', u.color], [d.vinLabel || 'VIN', u.vin], ['Seating', u.seats ? `${u.seats}` : null], ['Engine', k.displacement && /\d/.test(k.displacement) ? k.displacement : null], ['Horsepower', k.horsepower && /\d/.test(k.horsepower) ? k.horsepower : null], ['Ground clearance', k.groundClearance], ['Towing', k.towing ? k.towing.split(' · ')[0] : null], ['Payload', k.payload], ['Bed / box capacity', k.bedCapacity]].filter(([, v]) => v);
+  const kv = [['Stock #', u.stock_number], ['Condition', u.condition === 'Used' ? 'Pre-owned' : u.condition], ['Year', u.year], ['Make', u.make], ['Model', u.model], ['Type', u.model_type || u.vtype], ['Color', u.color], ['Model code', det.modelCode], [d.vinLabel || 'VIN', u.vin], ['Seating', u.seats ? `${u.seats}` : null], ['Engine', k.displacement && /\d/.test(k.displacement) ? k.displacement : null], ['Horsepower', k.horsepower && /\d/.test(k.horsepower) ? k.horsepower : null], ['Ground clearance', k.groundClearance], ['Towing', k.towing ? k.towing.split(' · ')[0] : null], ['Payload', k.payload], ['Bed / box capacity', k.bedCapacity]].filter(([, v]) => v);
   const ld = {
     '@context': 'https://schema.org', '@type': ['Product', 'Vehicle'], name: u.title, sku: u.stock_number, url: config.siteUrl + u.url,
     brand: { '@type': 'Brand', name: u.make }, model: u.model, vehicleModelDate: String(u.year || ''), color: u.color || undefined,
@@ -200,18 +201,20 @@ ${u.stale ? '<div class="notice">This listing hasn’t been re-confirmed with th
 <div class="unit">
 <div class="u-gal">${gallery}</div>
 <div class="u-info">
-${d.description || d.headline ? `<section class="block"><h2>About this ${esc(u.vtype === 'Side-by-Sides' ? 'side-by-side' : (u.vtype || 'unit').replace(/s$/, '').toLowerCase())}</h2>${d.priceNote ? `<p><b>${esc(d.priceNote)}</b></p>` : ''}<p class="pre">${esc(d.description || '')}</p>${u.note ? `<div class="notice info"><b>Byron’s note:</b> ${esc(u.note)}</div>` : ''}</section>` : (u.note ? `<section class="block"><div class="notice info"><b>Byron’s note:</b> ${esc(u.note)}</div></section>` : '')}
-${feats.length || (d.features || []).length ? `<section class="block feat"><h2>Features &amp; equipment</h2>${feats.length ? `<ul class="specs" style="margin-bottom:12px">${feats.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${(d.features || []).map((g) => `<div class="spec-group"><h3>${esc(g.group)}</h3><ul>${g.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}</section>` : ''}
-${(d.options || []).length ? `<section class="block feat"><h2>Options &amp; accessories</h2><ul>${d.options.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></section>` : ''}
-${(d.specs || []).length ? `<section class="block"><h2>Specifications</h2>${d.specs.map((g) => `<div class="spec-group"><h3>${esc(g.group)}</h3><table class="spec-table"><tbody>${g.rows.map(([a, b]) => `<tr><th scope="row">${esc(a)}</th><td>${esc(b)}</td></tr>`).join('')}</tbody></table></div>`).join('')}<p class="muted small" style="margin:14px 0 0">Specifications are as published by the dealership/manufacturer for this model and may vary by unit. Confirm anything critical with Byron.</p></section>` : ''}
+${d.description || d.headline ? `<section class="block"><h2>About this ${esc(u.vtype === 'Side-by-Sides' ? 'side-by-side' : (u.vtype || 'unit').replace(/s$/, '').toLowerCase())}</h2><p class="pre">${esc(d.description || d.headline || '')}</p>${u.note ? `<div class="notice info"><b>Byron’s note:</b> ${esc(u.note)}</div>` : ''}</section>` : (u.note ? `<section class="block"><div class="notice info"><b>Byron’s note:</b> ${esc(u.note)}</div></section>` : '')}
+${feats.length ? `<section class="block feat"><h2>Confirmed on this unit</h2><ul class="specs" style="margin:0 0 8px;padding:0">${feats.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="muted small" style="margin:0">Shown only where the dealership’s listing for stock #${esc(u.stock_number)} establishes it. Something not listed here may still be on the machine — ask Byron.</p></section>` : ''}
+${(d.options || []).length ? `<section class="block feat"><h2>Options listed on this unit</h2><ul>${d.options.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></section>` : ''}
+${(d.specs || []).length ? `<section class="block"><h2>Specifications</h2>${d.specs.map((g) => `<div class="spec-group"><h3>${esc(g.group)}</h3><table class="spec-table"><tbody>${g.rows.map(([a, b]) => `<tr><th scope="row">${esc(a)}</th><td>${esc(b)}</td></tr>`).join('')}</tbody></table></div>`).join('')}<p class="muted small" style="margin:14px 0 0">As published by the dealership on its page for this exact unit (stock #${esc(u.stock_number)}). Confirm anything critical with Byron.</p></section>`
+    : `<section class="block"><h2>Specifications</h2><p class="muted" style="margin:0">${u.detailState === 'conflict' ? 'The dealership’s page for this unit is being double-checked, so its specifications aren’t shown yet.' : 'Full specifications for this exact unit are being confirmed with the dealership’s listing.'} Text or call Byron and he’ll send them over.</p></section>`}
+${(d.features || []).length ? `<section class="block feat"><h2>About the ${esc(u.model || 'model')} line</h2><p class="muted small" style="margin:0 0 10px">The manufacturer’s description of this model line. It is not a list of what is installed on this unit — optional and “available” items may not be included.</p>${d.features.map((g) => `<div class="spec-group"><h3>${esc(g.group)}</h3><ul>${g.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}</section>` : ''}
 </div>
 <aside class="buy">
 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><span class="tag">${esc(u.condition === 'Used' ? 'Pre-owned' : 'New')}</span>${u.on_sale ? '<span class="tag sale">On Sale</span>' : ''}${u.badge ? `<span class="tag blue">${esc(u.badge)}</span>` : ''}</div>
 <h1>${esc(u.title)}</h1>
 <div style="margin-top:10px">${ui.priceHtml(u, true)}</div>
-${u.price != null && u.msrp && u.msrp > u.price ? `<p class="small" style="margin:2px 0 0;color:var(--ok)">${money(u.msrp - u.price)} below retail price</p>` : ''}
-${d.priceNote ? `<p class="small" style="margin:8px 0 0"><b>${esc(d.priceNote)}</b></p>` : ''}
-${d.payment ? `<p class="muted small" style="margin:6px 0 0">Dealer payment estimate: ${esc(d.payment)}. Estimate only, with approved credit — ask Byron for real numbers.</p>` : ''}
+${u.retail ? `<p class="small" style="margin:2px 0 0;color:var(--ok)">${money(u.retail - u.price)} below the dealer’s retail price of ${money(u.retail)}</p>` : ''}
+${d.dealerNote ? `<p class="small" style="margin:8px 0 0"><b>${esc(d.dealerNote)}</b></p>` : ''}${det.price && det.price.note ? `<p class="small" style="margin:8px 0 0"><b>${esc(det.price.note)}</b></p>` : ''}
+${u.payment ? `<p class="muted small" style="margin:6px 0 0">Dealer payment estimate: ${esc(u.payment)}. Estimate only, with approved credit — ask Byron for real numbers.</p>` : ''}
 <div style="margin-top:10px">${ui.availability(u)}</div>
 <div class="buy-cta">${leadBtn('quote', 'Get My Best Quote', 'btn btn-primary wide', { unit: u })}${textBtn('btn btn-ghost', 'Text Byron', { unit: u })}${callBtn('btn btn-ghost', 'Call Byron', { unit: u })}${leadBtn('availability', 'Check Availability', 'btn btn-ghost', { unit: u })}${leadBtn('visit', 'Schedule a Visit', 'btn btn-ghost', { unit: u })}${leadBtn('financing', 'Ask About Financing', 'btn btn-ghost wide', { unit: u })}</div>
 <dl class="kv">${kv.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>

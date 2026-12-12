@@ -9,6 +9,10 @@ const base = () => ({
     // The Florence store's own DX1 website (its pages carry the inventory search setup).
     baseUrl: 'https://www.shoalsoutdoorsportsflorence.com',
     searchConfigPath: '/Inventory/All-Inventory-In-Stock',
+    // The main dealer site lists both stores; its Florence view is the reference the catalog is checked against.
+    referenceBaseUrl: 'https://www.shoalsoutdoorsports.com',
+    referencePath: '/Inventory/All-Inventory-In-Stock?dealership=Shoals-Outdoor-Sports-Florence',
+    detailsPerRun: 8,             // unit pages read per scheduled run (one at a time, paused between)
     // Authoritative location identifiers used by the source system (see docs/INVENTORY-SOURCE.md):
     florenceLocationName: 'Shoals Outdoor Sports - Florence',
     florenceDealershipId: '12a621fc-062f-42aa-ae9d-b00b0115f412',
@@ -51,7 +55,11 @@ export function initConfig(env = {}, requestUrl) {
   config.isProd = !/^http:\/\/(localhost|127\.0\.0\.1)/.test(config.siteUrl);
   config.adminPassword = s('ADMIN_PASSWORD');
   const src = config.source;
-  src.baseUrl = s('SOURCE_BASE_URL', src.baseUrl).replace(/\/$/, '');
+  // Only the dealership's own two sites can ever be the source; anything else is ignored.
+  const wanted = s('SOURCE_BASE_URL', src.baseUrl).replace(/\/$/, '');
+  if (/^https:\/\/www\.shoalsoutdoorsports(florence)?\.com$/.test(wanted)) src.baseUrl = wanted;
+  const per = parseInt(s('DETAILS_PER_RUN', ''), 10);
+  if (per >= 0 && per <= 20) src.detailsPerRun = per;
   src.florenceLocationName = s('SOURCE_FLORENCE_NAME', src.florenceLocationName);
   src.florenceDealershipId = s('SOURCE_FLORENCE_DEALERSHIP_ID', src.florenceDealershipId).toLowerCase();
   src.enabled = s('SYNC_ENABLED', 'true') !== 'false';

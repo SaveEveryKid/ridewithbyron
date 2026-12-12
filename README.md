@@ -11,7 +11,7 @@ Everything below is done in the Cloudflare dashboard (dash.cloudflare.com), on t
    - Build command: *(leave empty)*
    - Deploy command: `npx wrangler deploy`
 
-   Every push to `main` deploys by itself.
+   Every push to `main` deploys by itself. (Only once the Worker is connected to this repository under **Settings → Builds**. As of December 2026 it is not connected: deploys are run by hand with `npx wrangler deploy`.)
 3. **Password.** After the first deploy, open the **ridewithbyron** Worker, go to **Settings → Variables and Secrets**, and add one secret (type *Secret*):
 
    | Name | Value |

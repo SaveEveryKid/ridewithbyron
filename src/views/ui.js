@@ -83,11 +83,15 @@ function ago(iso) {
   if (h < 48) return `${h} hr${h === 1 ? '' : 's'} ago`;
   return `${Math.round(h / 24)} days ago`;
 }
+// Offer, retail reference and MSRP are three different things and are never blended:
+//  * a published offer shows as the price, with the dealer's retail price struck through beside it;
+//  * a withheld price ("Get Price" at the dealership) shows no number as an offer — MSRP, when shown at all
+//    (unit page only), is labeled as the manufacturer's list price.
 function priceHtml(u, big = false) {
   if (u.price != null) {
-    return `<div class="price-row"><span class="price">${money(u.price)}</span>${u.msrp && u.msrp > u.price ? `<span class="was">${money(u.msrp)}</span>` : ''}</div>`;
+    return `<div class="price-row"><span class="price">${money(u.price)}</span>${u.retail ? `<span class="was"${big ? ' title="Dealer retail price"' : ''}>${money(u.retail)}</span>` : ''}</div>`;
   }
-  return `<div class="price-row"><span class="price call">${big ? 'Ask Byron for today’s price' : 'Call for price'}</span>${u.msrp ? `<span class="muted small">MSRP ${money(u.msrp)}</span>` : ''}</div>`;
+  return `<div class="price-row"><span class="price call">Get Today’s Price</span></div>${big && u.listMsrp ? `<p class="muted small" style="margin:4px 0 0">Manufacturer’s MSRP ${money(u.listMsrp)} — a list price, not today’s selling price.</p>` : ''}`;
 }
 function quickSpecs(u) {
   const k = (u.data && u.data.keySpecs) || {};
