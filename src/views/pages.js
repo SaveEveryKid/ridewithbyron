@@ -322,7 +322,7 @@ function aboutSite() {
     body: `<div class="page-head"><div class="wrap"><h1>About this site</h1></div></div><div class="wrap sec prose">
 <p>RideWithByron.com shows inventory published by Shoals Outdoor Sports for its Florence, Alabama store. A unit appears here only when the dealership lists it as <b>in stock</b> under its <b>Florence</b> store — the units Byron can get to easily. Units listed under other Shoals Outdoor Sports locations are not shown.</p>
 <p>Listings are re-checked about every ${config.source.intervalMinutes} minutes. Last successful check: <b>${h.lastSuccess ? esc(new Date(h.lastSuccess).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' })) + ' CT' : 'not yet completed'}</b>. If the dealership’s site can’t be reached, listings are marked as needing re-verification and are hidden after ${config.source.hideAfterHours} hours.</p>
-<h2>Automated access</h2><p>Our inventory checker identifies itself as <code>RideWithByronInventorySync</code>, requests one page at a time with a pause between requests, follows robots.txt, and stops if the site asks it to. Site administrators with questions can <a href="/contact">contact Byron</a>.</p></div>`,
+</div>`,
   });
 }
 
