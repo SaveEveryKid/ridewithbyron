@@ -12,10 +12,43 @@ async function hmacHex(secret, data) {
 }
 
 const INTENTS = {
-  quote: 'Get My Best Quote', availability: 'Check Availability', visit: 'Schedule a Visit',
-  financing: 'Ask About Financing', question: 'Ask Byron', text: 'Text Byron',
+  quote: 'Get My Out-the-Door Price', availability: 'Check Availability', visit: 'Schedule a Visit',
+  financing: 'Ask About Financing', question: 'Ask Byron', text: 'Request a Text',
 };
 const CONSENT_TEXT = 'By submitting, I agree that Byron Green of Shoals Outdoor Sports may contact me by phone, text or email about my inquiry. Message and data rates may apply. Consent is not a condition of purchase. Reply STOP to opt out of texts.';
+
+const TRADE = { no: 'No trade-in', yes: 'Has a trade-in', unsure: 'Not sure yet' };
+const VISIT_WINDOWS = { morning: 'Morning', midday: 'Midday', afternoon: 'Afternoon' };
+
+// ---- visit requests: the dealership's open days, in its own time zone (America/Chicago)
+const TZ = 'America/Chicago';
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+/** Which weekdays the published hours say are open: [['Tuesday – Friday','8:30 AM – 6:00 PM'],…] -> { 2:'8:30 AM – 6:00 PM', … } */
+function openDays(hours) {
+  const open = {};
+  for (const [days, time] of hours || []) {
+    if (/closed/i.test(time || '')) continue;
+    const names = String(days).toLowerCase().split(/\s*[–—-]\s*|\s+to\s+/).map((d) => DAYS.findIndex((x) => x.startsWith(d.trim().slice(0, 3)))).filter((i) => i >= 0);
+    if (names.length === 2) for (let i = names[0]; ; i = (i + 1) % 7) { open[i] = time; if (i === names[1]) break; }
+    else for (const i of names) open[i] = time;
+  }
+  return open;
+}
+/** The next open days a buyer can ask for, as Central-time dates. Requests only: Byron confirms each one. */
+function visitDays(hours, n = 8, from = new Date()) {
+  const open = openDays(hours);
+  const out = [];
+  const part = (d, o) => new Intl.DateTimeFormat('en-US', { timeZone: TZ, ...o }).format(d);
+  for (let i = 0; i < 21 && out.length < n; i++) {
+    const d = new Date(from.getTime() + i * 86400e3);
+    const dow = DAYS.indexOf(part(d, { weekday: 'long' }).toLowerCase());
+    if (!(dow in open)) continue;
+    // today only while the store is still open for a couple of hours (before 2 PM Central)
+    if (i === 0 && Number(part(d, { hour: 'numeric', hour12: false })) >= 14) continue;
+    out.push({ value: part(d, { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/(\d+)\/(\d+)\/(\d+)/, '$3-$1-$2'), label: `${i === 0 ? 'Today, ' : i === 1 ? 'Tomorrow, ' : ''}${part(d, { weekday: 'long', month: 'short', day: 'numeric' })}`, hours: open[dow] });
+  }
+  return out;
+}
 
 const clean = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max) : '');
 
@@ -68,9 +101,27 @@ function validateLead(body) {
   if (!phone) errors.phone = 'Please enter a valid 10-digit phone number.';
   if (email && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) errors.email = 'That email address doesn’t look right.';
   if (body.consent !== 'yes' && body.consent !== 'on') errors.consent = 'Please check the box so Byron can contact you.';
+  // An out-the-door price depends on where the buyer registers it and whether there is a trade.
+  const zipRaw = clean(body.zip, 12);
+  const zip = /^\d{5}(-\d{4})?$/.test(zipRaw) ? zipRaw.slice(0, 5) : null;
+  const trade_in = TRADE[body.trade_in] ? body.trade_in : null;
+  if (zipRaw && !zip) errors.zip = 'Please enter a 5-digit ZIP code.';
+  if (intent === 'quote') {
+    if (!zipRaw) errors.zip = 'Your ZIP code lets Byron work out tax and registration.';
+    if (!trade_in) errors.trade_in = 'Let Byron know whether you have a trade-in.';
+  }
+  // A visit is a request for a day and part of the day; it is never confirmed by the form itself.
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(clean(body.visit_day, 10)) ? clean(body.visit_day, 10) : null;
+  const win = VISIT_WINDOWS[body.visit_window] ? body.visit_window : null;
+  let preferred = clean(body.preferred_time, 80) || null;
+  if (intent === 'visit' && day) {
+    const label = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(day + 'T12:00:00Z'));
+    preferred = [`${label}${win ? ', ' + VISIT_WINDOWS[win].toLowerCase() : ''} (Central) — requested`, preferred].filter(Boolean).join(' · ').slice(0, 120);
+  }
   return {
     errors, ok: Object.keys(errors).length === 0,
-    lead: { intent, name, phone: phoneRaw, phone_e164: phone, email: email || null, message: clean(body.message, 1500) || null, preferred_time: clean(body.preferred_time, 80) || null },
+    lead: { intent, name, phone: phoneRaw, phone_e164: phone, email: email || null, message: clean(body.message, 1500) || null, preferred_time: preferred },
+    extra: { zip, trade_in, visit_day: intent === 'visit' ? day : null, visit_window: intent === 'visit' ? win : null },
   };
 }
 
@@ -84,16 +135,35 @@ async function saveLead(lead, ctx) {
   const info = await q.run(`INSERT INTO leads (created_at,intent,name,phone,phone_e164,email,message,preferred_time,unit_guid,vehicle,stock_number,vehicle_url,source,attribution,page_url,consent_text,ip_hash,user_agent,dedupe_key,crm_status)
     VALUES (@created_at,@intent,@name,@phone,@phone_e164,@email,@message,@preferred_time,@unit_guid,@vehicle,@stock_number,@vehicle_url,@source,@attribution,@page_url,@consent_text,@ip_hash,@user_agent,@dedupe_key,@crm_status)`, {
     ...lead, created_at: now(),
+    // The unit is always the server's own record for the id the form carried — never text sent by the browser.
     unit_guid: ctx.unit ? ctx.unit.guid : null,
     vehicle: ctx.unit ? ctx.unit.title : (clean(ctx.vehicleText, 120) || null),
     stock_number: ctx.unit ? ctx.unit.stock_number : null,
-    vehicle_url: ctx.unit ? config.siteUrl + ctx.unit.url : null,
+    vehicle_url: ctx.unit && ctx.unit.slug && !ctx.unitGone ? config.siteUrl + ctx.unit.url : null,
     source: classifySource(attribution), attribution: JSON.stringify(attribution),
     page_url: clean(ctx.pageUrl, 300) || null, consent_text: CONSENT_TEXT,
     ip_hash: ctx.ipHash || null, user_agent: clean(ctx.userAgent, 200) || null,
     dedupe_key: dedupe, crm_status: config.torque.webhookUrl ? 'pending' : 'not_configured',
   });
+  const x = ctx.extra || {};
+  const unitStatus = ctx.unit ? (ctx.unitGone ? 'no longer listed' : 'listed') : null;
+  if (x.zip || x.trade_in || x.visit_day || unitStatus) {
+    await q.run('INSERT OR REPLACE INTO lead_extra(lead_id,zip,trade_in,unit_status,visit_day,visit_window) VALUES(?,?,?,?,?,?)', [info.lastId, x.zip || null, x.trade_in || null, unitStatus, x.visit_day || null, x.visit_window || null]);
+  }
   return { id: info.lastId, duplicate: false };
+}
+
+/** A lead with everything that travels with it. */
+const LEAD_SQL = 'SELECT l.*, x.zip, x.trade_in, x.unit_status, x.visit_day, x.visit_window FROM leads l LEFT JOIN lead_extra x ON x.lead_id=l.id';
+const getLead = (id) => q.get(`${LEAD_SQL} WHERE l.id=?`, [id]);
+
+/** What the buyer is told after sending. A form never confirms a price or an appointment — Byron does. */
+function confirmation(lead, extra, unit, unitGone) {
+  const which = unit ? `the ${unit.title} (Stock #${unit.stock_number})` : '';
+  if (unit && unitGone) return { title: 'Request received', message: `Heads up: ${which} was just sold or is no longer listed. Byron has your request and will send you the closest matches still available.` };
+  if (lead.intent === 'quote') return { title: 'Request received', message: `Byron has your request${which ? ' for ' + which : ''}. He’ll work up your out-the-door price${extra.zip ? ' for ZIP ' + extra.zip : ''} and send it to you, usually the same business day. No price is final until Byron confirms it with you.` };
+  if (lead.intent === 'visit') return { title: 'Visit requested', message: `Byron has your request${lead.preferred_time ? ' (' + lead.preferred_time.replace(/ — requested.*/, '') + ')' : ''}${which ? ' to see ' + which : ''}. He’ll confirm the day and time with you by text or call — your visit isn’t set until he does.` };
+  return { title: 'Message sent', message: `It went straight to Byron${which ? ', and he knows you’re asking about ' + which : ''}. He’ll reach out personally, usually the same business day.` };
 }
 
 /** The payload contract Torque receives. Documented in docs/TORQUE-INTEGRATION.md. */
@@ -103,8 +173,15 @@ function torquePayload(l) {
     idempotency_key: `rwb-lead-${l.id}`,
     occurred_at: l.created_at,
     contact: { name: l.name, phone: l.phone_e164, phone_display: l.phone, email: l.email, dedupe_key: l.dedupe_key, match_on: ['phone', 'email'] },
-    inquiry: { type: l.intent, label: INTENTS[l.intent] || l.intent, message: l.message, preferred_time: l.preferred_time },
-    vehicle: l.vehicle ? { description: l.vehicle, stock_number: l.stock_number, url: l.vehicle_url, source_guid: l.unit_guid, location: 'Shoals Outdoor Sports - Florence' } : null,
+    // `message` also carries ZIP / trade-in / unit status in words, so a receiver that only shows the
+    // message loses nothing; the same facts follow as fields for receivers that read them.
+    inquiry: {
+      type: l.intent, label: INTENTS[l.intent] || l.intent,
+      message: [l.message, [l.zip ? `ZIP ${l.zip}` : '', l.trade_in ? TRADE[l.trade_in] : '', l.unit_status === 'no longer listed' ? 'Unit was no longer listed when this was sent' : ''].filter(Boolean).join(' · ')].filter(Boolean).join('\n') || null,
+      customer_message: l.message, preferred_time: l.preferred_time, zip: l.zip || null, trade_in: l.trade_in || null,
+      visit: l.visit_day ? { requested_day: l.visit_day, requested_window: l.visit_window || null, time_zone: TZ, confirmed: false } : null,
+    },
+    vehicle: l.vehicle ? { description: l.vehicle, stock_number: l.stock_number, url: l.vehicle_url, source_guid: l.unit_guid, location: 'Shoals Outdoor Sports - Florence', status: l.unit_status || null } : null,
     attribution: { source: l.source, ...JSON.parse(l.attribution || '{}') },
     assignment: { assigned_to: config.torque.assignee, notify_immediately: true },
     follow_up_task: { create: true, title: `Follow up: ${l.name} — ${INTENTS[l.intent] || l.intent}${l.vehicle ? ' — ' + l.vehicle : ''}`, due_in_minutes: l.intent === 'visit' ? 60 : 15 },
@@ -122,7 +199,7 @@ async function postJson(url, payload, headers = {}) {
 }
 
 async function deliverLead(id) {
-  const l = await q.get('SELECT * FROM leads WHERE id=?', [id]);
+  const l = await getLead(id);
   if (!l) return;
   // Instant notification (optional), independent of CRM state
   if (config.notifyWebhookUrl && l.notify_status !== 'sent') {
@@ -166,4 +243,4 @@ async function runOutbox() {
   for (const r of due) await deliverLead(r.id).catch((e) => logError('outbox', e));
 }
 
-export { INTENTS, CONSENT_TEXT, validateLead, saveLead, deliverLead, runOutbox, classifySource, sanitizeAttribution, normalizePhone, torquePayload };
+export { confirmation, TRADE, VISIT_WINDOWS, visitDays, getLead, LEAD_SQL, INTENTS, CONSENT_TEXT, validateLead, saveLead, deliverLead, runOutbox, classifySource, sanitizeAttribution, normalizePhone, torquePayload };

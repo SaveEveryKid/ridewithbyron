@@ -1,7 +1,8 @@
 // Shared server-rendered UI: layout, logo, vehicle cards, lead form.
 import { config } from '../config.js';
 import { getSetting } from '../db.js';
-import { INTENTS, CONSENT_TEXT } from '../leads.js';
+import { INTENTS, CONSENT_TEXT, TRADE, VISIT_WINDOWS, visitDays, normalizePhone } from '../leads.js';
+import { EXTRA_CSS } from './extra-assets.js';
 
 /** Per-request values that templates need but cannot await (set by the Worker before rendering). */
 export const reqState = { formToken: '' };
@@ -13,9 +14,11 @@ const jsonLd = (obj) => `<script type="application/ld+json">${JSON.stringify(obj
 
 // Bump when public/css or public/js change, so browsers fetch the new files.
 const ver = '3';
+// Bump when views/extra-assets.js changes.
+const xver = '1';
 
 const DEFAULT_CONTENT = {
-  byronPhone: '',       // Byron's direct line, e.g. 256-555-0123. Until set, call/text buttons open the request form.
+  byronPhone: '',       // Byron's direct line, e.g. 256-555-0123. Until a valid number is saved, the buttons say "Request a Call / Text".
   byronEmail: '',
   heroImage: '',        // optional licensed hero photo URL
   showNoFees: true,     // mirrors the policy published on the dealership's own site
@@ -50,19 +53,24 @@ ${compact ? '' : `<text x="16" y="91" font-family="'Barlow Condensed','Arial Nar
 </svg>`.replace('viewBox="0 0 430 92"', compact ? 'viewBox="0 0 430 84"' : 'viewBox="0 0 430 92"');
 }
 
-/** Call / text controls. Direct tel:/sms: when Byron's number is configured, request form otherwise. */
+/** Byron's own direct number as 10 digits — or '' when none (or an unusable one) is saved. Never a fallback number. */
+const directPhone = () => { const e = normalizePhone(content().byronPhone || ''); return e ? e.slice(2) : ''; };
+/** The text a buyer's phone opens with: the exact machine and the ask. */
+const smsBody = (u) => (u ? `Hi Byron, I'm interested in the ${u.title} (Stock #${u.stock_number}). Can you send me the out-the-door price?` : 'Hi Byron, I found you on RideWithByron.com. Can you send me options and an out-the-door price?');
+
+/**
+ * Call / text controls. With Byron's number saved they dial and text him directly (tel:/sms:).
+ * Without one they are honest about what they do — "Request a Call" / "Request a Text" — and open the form.
+ */
 function callBtn(cls = 'btn btn-ghost', label = 'Call Byron', ctx = {}) {
-  const c = content();
-  if (c.byronPhone) return `<a class="${cls}" href="${telHref(c.byronPhone)}" data-track="call">${ICON.phone}<span>${esc(label)}</span></a>`;
-  return leadBtn('question', label, cls, { ...ctx, icon: ICON.phone, title: 'Request a call from Byron' });
+  const p = directPhone();
+  if (p) return `<a class="${cls}" href="tel:+1${p}" data-track="call">${ICON.phone}<span>${esc(label)}</span></a>`;
+  return leadBtn('question', 'Request a Call', cls, { ...ctx, icon: ICON.phone, title: 'Request a call from Byron' });
 }
 function textBtn(cls = 'btn btn-ghost', label = 'Text Byron', ctx = {}) {
-  const c = content();
-  if (c.byronPhone) {
-    const body = ctx.unit ? `Hi Byron, I'm interested in the ${ctx.unit.title} (Stock #${ctx.unit.stock_number}).` : 'Hi Byron, I found you on RideWithByron.com.';
-    return `<a class="${cls}" href="sms:+1${c.byronPhone.replace(/\D/g, '').slice(-10)}?&body=${encodeURIComponent(body)}" data-track="text">${ICON.msg}<span>${esc(label)}</span></a>`;
-  }
-  return leadBtn('text', label, cls, { ...ctx, icon: ICON.msg });
+  const p = directPhone();
+  if (p) return `<a class="${cls}" href="sms:+1${p}?&body=${encodeURIComponent(smsBody(ctx.unit))}" data-track="text">${ICON.msg}<span>${esc(label)}</span></a>`;
+  return leadBtn('text', 'Request a Text', cls, { ...ctx, icon: ICON.msg, title: 'Request a text from Byron' });
 }
 function leadBtn(intent, label, cls = 'btn btn-primary', ctx = {}) {
   const u = ctx.unit;
@@ -98,7 +106,7 @@ function quickSpecs(u) {
   const short = (s, n = 26) => (s && /\d/.test(s) ? s.split(' · ')[0].replace(/\s*\(.*?\)/g, '').slice(0, n) : null);
   const out = [];
   if (u.color) out.push(u.color);
-  if (u.seats) out.push(`${u.seats} seats`);
+  if (u.seats) out.push(`${u.seats} seat${u.seats === 1 ? '' : 's'}`);
   if (short(k.displacement)) out.push(short(k.displacement));
   if (short(k.horsepower)) out.push(short(k.horsepower));
   if (short(k.towing)) out.push('Tows ' + short(k.towing, 14));
@@ -120,27 +128,37 @@ ${priceHtml(u)}
 <ul class="specs">${quickSpecs(u).map((s) => `<li>${esc(s)}</li>`).join('')}<li>Stock #${esc(u.stock_number)}</li></ul>
 ${availability(u)}
 </div>
-<div class="card-cta"><a href="${u.url}">View Details</a>${leadBtn('question', 'Ask Byron', '', { unit: u })}${leadBtn('quote', 'Get a Quote', '', { unit: u })}</div>
+<div class="card-cta"><a href="${u.url}">View Details</a>${leadBtn('question', 'Ask Byron', '', { unit: u })}${leadBtn('quote', 'Get Price', '', { unit: u, title: INTENTS.quote })}</div>
 </article>`;
 }
 
-/** The lead form (used inline on /contact and inside the dialog). */
+/** The lead form (used inline on /contact and inside the dialog). Works without JavaScript. */
 function leadForm({ intent = 'question', unit = null, errors = {}, values = {}, inline = false } = {}) {
   const e = (k) => (errors[k] ? `<span class="err">${esc(errors[k])}</span>` : '');
-  return `<form class="form" method="post" action="/lead" data-leadform novalidate>
+  const opt = '<span style="text-transform:none;letter-spacing:0">(optional)</span>';
+  const days = visitDays(content().hours);
+  const isQuote = intent === 'quote', isVisit = intent === 'visit';
+  return `<form class="form" method="post" action="/lead" data-leadform novalidate${inline ? ' id="lead-form"' : ''}>
+<noscript><style>[data-leadform] [data-quote][hidden],[data-leadform] [data-when][hidden]{display:grid!important}</style></noscript>
 <input type="hidden" name="_t" value="${formToken()}"><input type="hidden" name="attribution" value=""><input type="hidden" name="page_url" value="">
 <input type="hidden" name="unit" value="${unit ? unit.guid : ''}">
 <div class="veh" data-veh ${unit ? '' : 'hidden'}>Vehicle: <b data-veh-name>${unit ? esc(unit.title) : ''}</b> <span class="muted">· Stock #<span data-veh-stock>${unit ? esc(unit.stock_number) : ''}</span></span></div>
 <label class="f">I’d like to<select name="intent">${Object.entries(INTENTS).map(([k, v]) => `<option value="${k}"${k === intent ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
-<label class="f">Name<input name="name" autocomplete="name" required maxlength="80" value="${esc(values.name)}">${e('name')}</label>
-<label class="f">Mobile phone<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="30" value="${esc(values.phone)}">${e('phone')}</label>
-<label class="f">Email <span style="text-transform:none;letter-spacing:0">(optional)</span><input name="email" type="email" autocomplete="email" maxlength="120" value="${esc(values.email)}">${e('email')}</label>
-<label class="f" data-when ${intent === 'visit' ? '' : 'hidden'}>Preferred day &amp; time<input name="preferred_time" maxlength="80" placeholder="e.g. Saturday morning" value="${esc(values.preferred_time)}"></label>
-<label class="f">Message <span style="text-transform:none;letter-spacing:0">(optional)</span><textarea name="message" maxlength="1500" placeholder="Trade-in, questions, what you’re looking for…">${esc(values.message)}</textarea></label>
+<div class="two"><label class="f">First name<input name="name" autocomplete="given-name" required maxlength="80" value="${esc(values.name)}">${e('name')}</label>
+<label class="f">Mobile phone<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="30" value="${esc(values.phone)}">${e('phone')}</label></div>
+<label class="f" data-quote ${isQuote ? '' : 'hidden'}>ZIP code<input name="zip" inputmode="numeric" autocomplete="postal-code" maxlength="10" placeholder="For tax &amp; registration" value="${esc(values.zip)}">${e('zip')}</label>
+<fieldset class="opts" data-quote ${isQuote ? '' : 'hidden'}><legend>Trade-in?</legend><div class="row">${Object.entries({ no: 'No trade', yes: 'Yes', unsure: 'Not sure' }).map(([k, v]) => `<label><input type="radio" name="trade_in" value="${k}"${values.trade_in === k ? ' checked' : ''}>${v}</label>`).join('')}</div>${e('trade_in')}</fieldset>
+<div class="two" data-when ${isVisit ? '' : 'hidden'}><label class="f">Day<select name="visit_day"><option value="">Pick a day</option>${days.map((d) => `<option value="${d.value}"${values.visit_day === d.value ? ' selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
+<label class="f">Time of day<select name="visit_window"><option value="">Any time</option>${Object.entries(VISIT_WINDOWS).map(([k, v]) => `<option value="${k}"${values.visit_window === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>
+<p class="fine" data-when ${isVisit ? '' : 'hidden'}>Days and times are Central Time, during the store’s published hours. This is a request — your visit is set once Byron confirms it with you.</p>
+<label class="f" data-when ${isVisit ? '' : 'hidden'}>Anything else about timing ${opt}<input name="preferred_time" maxlength="80" placeholder="e.g. after 3, or call first" value="${esc(values.preferred_time)}"></label>
+<label class="f">Email ${opt}<input name="email" type="email" autocomplete="email" maxlength="120" value="${esc(values.email)}">${e('email')}</label>
+<label class="f">Notes ${opt}<textarea name="message" maxlength="1500" placeholder="Trade details, accessories, questions…">${esc(values.message)}</textarea></label>
 <div class="hp" aria-hidden="true"><label>Company<input name="company" tabindex="-1" autocomplete="off"></label></div>
 <label class="check"><input type="checkbox" name="consent" value="yes" required><span>${esc(CONSENT_TEXT)} See our <a href="/privacy">privacy notice</a>.${e('consent') ? '<br>' + e('consent') : ''}</span></label>
 <div class="err" data-form-error role="alert"></div>
-<button class="btn btn-primary btn-block" type="submit">Send to Byron</button>
+<button class="btn btn-primary btn-block" type="submit">${isQuote ? 'Get My Out-the-Door Price' : isVisit ? 'Request This Visit' : 'Send to Byron'}</button>
+<p class="fine" data-quote ${isQuote ? '' : 'hidden'} style="text-align:center">Byron works up your out-the-door number himself — price, tax, title and registration for your ZIP — and sends it to you. It’s a request, not an instant or final price.</p>
 <p class="muted small" style="margin:0;text-align:center">Goes straight to Byron Green — not a call center.</p>
 </form>`;
 }
@@ -163,6 +181,7 @@ ${canon ? `<link rel="canonical" href="${esc(canon)}">` : ''}
 ${description ? `<meta property="og:description" content="${esc(description)}">` : ''}${canon ? `<meta property="og:url" content="${esc(canon)}">` : ''}${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta name="twitter:card" content="summary_large_image">` : ''}
 <link rel="preload" href="/fonts/barlow-condensed-latin-800-italic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/site.css?v=${ver}">
+<style>${EXTRA_CSS}</style>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 ${unit || /inventory|^\/$/.test(reqPath) ? '<link rel="preconnect" href="https://cdpcdn.dx1app.com" crossorigin>' : ''}
 ${head}
@@ -171,25 +190,28 @@ ${head}
 ${bare ? '' : `<header class="top"><div class="wrap">
 <a class="logo" href="/" aria-label="RideWithByron.com home">${logo('h', true)}</a>
 <nav class="nav" aria-label="Main">${nav.map(([h, l]) => `<a href="${h}"${cur(h)}>${l}</a>`).join('')}</nav>
-<div class="top-cta">${textBtn('btn btn-primary btn-sm hide-m', 'Text Byron')}<button class="menu-btn" aria-label="Menu" aria-expanded="false" data-menu>${ICON.menu}</button></div>
+<div class="top-cta">${textBtn('btn btn-primary btn-sm hide-m', 'Text Byron', { unit })}<button class="menu-btn" aria-label="Menu" aria-expanded="false" data-menu>${ICON.menu}</button></div>
 </div><nav class="mnav" aria-label="Mobile" data-mnav>${nav.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}<a href="/contact?intent=visit">Schedule a Visit</a></nav></header>`}
 <main id="main">${body}</main>
 ${bare ? '' : `<footer class="foot"><div class="wrap">
 <div class="foot-grid">
 <div><div style="max-width:260px">${logo('f')}</div><p style="margin-top:12px">Find Your Ride. Fuel Your Adventure.<br>Byron Green — Sales, Shoals Outdoor Sports, Florence, Alabama.</p></div>
 <div><h4>Shop</h4><ul><li><a href="/inventory">All Florence inventory</a></li><li><a href="/inventory?condition=New">New</a></li><li><a href="/inventory?condition=Used">Pre-owned</a></li><li><a href="/polaris-dealer-florence-al">Polaris in Florence</a></li><li><a href="/atvs-for-sale-florence-alabama">ATVs</a></li><li><a href="/polaris-rzr-for-sale-huntsville-al">Polaris RZR</a></li></ul></div>
-<div><h4>Byron</h4><ul><li><a href="/about">About Byron</a></li>${config.communityEnabled ? '<li><a href="/community">Rider community</a></li>' : ''}<li><a href="/financing">Financing questions</a></li><li><a href="/contact?intent=visit">Schedule a visit</a></li><li><a href="/contact">Contact</a></li>${c.byronPhone ? `<li><a href="${telHref(c.byronPhone)}" data-track="call">${esc(fmtPhone(c.byronPhone))}</a></li>` : ''}</ul></div>
+<div><h4>Byron</h4><ul><li><a href="/about">About Byron</a></li>${config.communityEnabled ? '<li><a href="/community">Rider community</a></li>' : ''}<li><a href="/financing">Financing questions</a></li><li><a href="/contact?intent=visit">Schedule a visit</a></li><li><a href="/contact">Contact</a></li>${directPhone() ? `<li><a href="tel:+1${directPhone()}" data-track="call">${esc(fmtPhone(directPhone()))}</a></li>` : ''}</ul></div>
 <div><h4>Visit</h4><ul><li>${esc(config.dealership.locationName)}</li><li>${esc(config.dealership.street)}<br>${esc(config.dealership.city)}, ${config.dealership.region} ${config.dealership.zip}</li><li><a href="${config.dealership.mapsUrl}" rel="noopener" target="_blank">Get directions</a></li><li><a href="/privacy">Privacy</a> · <a href="/about-this-site">About this site</a></li></ul></div>
 </div>
 <p class="disclose">RideWithByron.com is the personal sales website of Byron Green, a sales representative at Shoals Outdoor Sports in Florence, Alabama. It is not a dealership. All vehicles shown are owned and offered for sale by Shoals Outdoor Sports, and every purchase, price, trade, financing arrangement and delivery is completed through Shoals Outdoor Sports. Inventory, prices and availability are read from the dealership’s published Florence listings and re-verified regularly, but units sell quickly and errors can occur — please confirm details with Byron before you travel. Prices exclude tax, title and registration unless stated. Polaris®, RANGER®, RZR®, GENERAL®, Sportsman® and XPEDITION® are trademarks of Polaris Industries Inc.; other brand names belong to their owners.</p>
 <p class="small" style="margin:10px 0 0;color:var(--dim)">© ${new Date().getFullYear()} Byron Green. ${hasTags ? '<a href="#" data-consent-open>Cookie choices</a>' : ''}</p>
 </div></footer>
-<div class="mbar" role="group" aria-label="Contact Byron">${callBtn('btn btn-ghost', 'Call', { unit })}${textBtn('btn btn-ghost', 'Text', { unit })}${leadBtn('quote', 'Best Quote', 'btn btn-primary', { unit })}</div>
+${directPhone()
+    ? `<div class="mbar" role="group" aria-label="Contact Byron">${callBtn('btn btn-ghost', 'Call', { unit })}${textBtn('btn btn-ghost', 'Text', { unit })}${leadBtn('quote', 'Get Price', 'btn btn-primary', { unit, title: INTENTS.quote })}</div>`
+    : `<div class="mbar two-up" role="group" aria-label="Contact Byron">${textBtn('btn btn-ghost', 'Text', { unit })}${leadBtn('quote', 'Get My Price', 'btn btn-primary', { unit, title: INTENTS.quote })}</div>`}
 <dialog class="lead" data-dialog aria-labelledby="dlg-title"><div class="dlg-head"><div><span class="eyebrow">Direct to Byron</span><h2 id="dlg-title" data-dlg-title>Ask Byron</h2></div><button class="x" data-close aria-label="Close">×</button></div><div class="dlg-body" data-dlg-body>${leadForm({})}</div></dialog>
 ${hasTags ? `<div class="consent" data-consent role="dialog" aria-label="Cookie choices"><span>This site can use Google and Meta measurement cookies to understand which ads bring visitors here. They load only if you allow them.</span><div><button class="btn btn-primary btn-sm" data-consent-yes>Allow</button><button class="btn btn-ghost btn-sm" data-consent-no>No thanks</button></div></div>` : ''}`}
 <script type="application/json" id="rwb-config">${JSON.stringify({ ga4: a.ga4, ads: a.googleAds, adsLead: a.googleAdsLeadLabel, pixel: a.metaPixel, intents: INTENTS }).replace(/</g, '\\u003c')}</script>
-<script src="/js/site.js?v=${ver}" defer></script>${a.googleTag ? '\n<script src="/tag.js" defer></script>' : ''}
+<script src="/js/site.js?v=${ver}" defer></script>
+<script src="/x.js?v=${xver}" defer></script>${a.googleTag ? '\n<script src="/tag.js" defer></script>' : ''}
 </body></html>`;
 }
 
-export { esc, money, jsonLd, layout, logo, card, leadForm, leadBtn, callBtn, textBtn, availability, priceHtml, quickSpecs, ago, content, DEFAULT_CONTENT, ICON, telHref, fmtPhone };
+export { directPhone, smsBody, esc, money, jsonLd, layout, logo, card, leadForm, leadBtn, callBtn, textBtn, availability, priceHtml, quickSpecs, ago, content, DEFAULT_CONTENT, ICON, telHref, fmtPhone };

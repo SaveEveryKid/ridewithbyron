@@ -170,7 +170,7 @@ test('a withheld price is never replaced by MSRP, a payment, zero or anything el
 
   // the exact unit travels with the enquiry
   const t = await sec.sign({ f: 1, t: Date.now() - 5000 }, 3600, 'form');
-  const res = await call('/lead', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'CF-Connecting-IP': '203.0.113.20' }, body: JSON.stringify({ _t: t, name: 'Test Buyer', phone: '256-555-0101', consent: 'yes', intent: 'quote', unit: G69, vehicle: 'something else', stock: 'R00000' }) });
+  const res = await call('/lead', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'CF-Connecting-IP': '203.0.113.20' }, body: JSON.stringify({ _t: t, name: 'Test Buyer', phone: '256-555-0101', consent: 'yes', intent: 'quote', zip: '35630', trade_in: 'no', unit: G69, vehicle: 'something else', stock: 'R00000' }) });
   assert.equal(res.status, 200);
   await Promise.all(ctx.pending);
   const p = leads.torquePayload(await q.get('SELECT * FROM leads ORDER BY id DESC LIMIT 1'));

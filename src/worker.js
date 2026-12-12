@@ -18,10 +18,12 @@ import * as pages from './views/pages.js';
 import * as admin from './views/admin.js';
 import { LANDING, bySlug } from './seo.js';
 import { DEFAULT_CONTENT, reqState } from './views/ui.js';
+import * as ui from './views/ui.js';
 import * as community from './community/store.js';
 import { youtubeId } from './community/moderate.js';
 import { communityPage, topicPage, communityAdmin } from './views/community.js';
 import { COMMUNITY_JS } from './views/community-assets.js';
+import { EXTRA_JS } from './views/extra-assets.js';
 import { BYRON_PHOTO } from './assets/byron-photo.js';
 
 const CSP = [
@@ -112,6 +114,7 @@ async function publicRoutes(request, url, ctx, env = {}) {
     return new Response(bytes, { headers: { 'Content-Type': BYRON_PHOTO.type, 'Cache-Control': 'public, max-age=604800', 'X-Content-Type-Options': 'nosniff' } });
   }
   // The Google tag from Google Ads. Like the other measurement tags it loads only after the visitor allows it.
+  if (get && path === '/x.js') return text(request, EXTRA_JS, 'text/javascript; charset=utf-8', 200, { 'Cache-Control': 'public, max-age=3600' });
   if (get && path === '/tag.js') {
     const id = config.analytics.googleTag;
     if (!id) return text(request, '', 'text/javascript; charset=utf-8', 404);
@@ -149,11 +152,14 @@ document.addEventListener('click',function(e){if(e.target&&e.target.closest&&e.t
   if (method === 'POST' && path === '/lead') {
     const wantsJson = (request.headers.get('Accept') || '').includes('application/json');
     const b = await readBody(request);
+    // The unit is whatever this site holds for the id the form carried, looked up now. If it sold or was
+    // withdrawn while the buyer was typing, the request still reaches Byron — marked as no longer listed.
     const unit = typeof b.unit === 'string' && /^[0-9a-f-]{36}$/.test(b.unit) ? await inv.getByGuid(b.unit) : null;
+    const unitGone = !!unit && !(await inv.isPublic(unit));
     const fail = (status, errors, message) => (wantsJson ? json(request, { ok: false, errors, message }, status)
-      : html(request, pages.contact({ intent: b.intent, unit, errors: { ...errors, ...(message ? { consent: message } : {}) }, values: b }), status));
+      : html(request, pages.contact({ intent: b.intent, unit: unitGone ? null : unit, errors: { ...errors, ...(message ? { consent: message } : {}) }, values: b }), status));
     const ip = await sec.hashIp(sec.clientIp(request));
-    if (await overLimit('lead', ip, 8, 900)) return fail(429, {}, 'Too many requests. Please call or text Byron instead.');
+    if (await overLimit('lead', ip, 8, 900)) return fail(429, {}, ui.directPhone() ? 'Too many requests from this connection. Please call or text Byron instead.' : 'Too many requests from this connection. Please try again in a few minutes.');
     // Spam controls: honeypot, signed render-time token, rate limit. Bots get a quiet success.
     if (b.company) return wantsJson ? json(request, { ok: true }) : html(request, pages.contact({ sent: true }));
     const tokenProblem = await sec.checkFormToken(b._t);
@@ -162,12 +168,13 @@ document.addEventListener('click',function(e){if(e.target&&e.target.closest&&e.t
     const v = leads.validateLead(b);
     if (!v.ok) return fail(422, v.errors);
     try {
-      const saved = await leads.saveLead(v.lead, { unit, attribution: b.attribution, pageUrl: b.page_url, ipHash: ip, userAgent: request.headers.get('User-Agent') });
+      const saved = await leads.saveLead(v.lead, { unit, unitGone, extra: v.extra, attribution: b.attribution, pageUrl: b.page_url, ipHash: ip, userAgent: request.headers.get('User-Agent') });
       if (!saved.duplicate) ctx.waitUntil(leads.deliverLead(saved.id).catch((e) => logError('lead-delivery', e)));
-      return wantsJson ? json(request, { ok: true }) : html(request, pages.contact({ sent: true, unit }));
+      const done = leads.confirmation(v.lead, v.extra, unit, unitGone);
+      return wantsJson ? json(request, { ok: true, ...done }) : html(request, pages.contact({ sent: true, done }));
     } catch (e) {
       await logError('lead-save', e);
-      return fail(500, {}, 'We couldn’t save your message. Please call or text Byron directly.');
+      return fail(500, {}, ui.directPhone() ? 'We couldn’t save your message. Please call or text Byron directly.' : 'We couldn’t save your message. Please try again in a moment.');
     }
   }
   return null;
@@ -303,10 +310,10 @@ async function adminRoutes(request, url, adminEnv = {}) {
     if (path === '/admin/logs') return page(await admin.logs(csrf, query(url)));
     if (path === '/admin/community') return page(communityAdmin(csrf, { ...(await community.adminData()), ai: !!adminEnv.AI, turnstile: !!config.turnstile.secret }, flash, admin.shell));
     if (path === '/admin/leads.csv') {
-      const rows = await q.all('SELECT id,created_at,intent,name,phone,email,vehicle,stock_number,message,preferred_time,source,attribution,crm_status FROM leads ORDER BY id DESC LIMIT 5000');
+      const rows = await q.all(`SELECT l.id,l.created_at,l.intent,l.name,l.phone,l.email,l.vehicle,l.stock_number,l.vehicle_url,x.unit_status,x.zip,x.trade_in,l.message,l.preferred_time,l.source,l.attribution,l.crm_status FROM leads l LEFT JOIN lead_extra x ON x.lead_id=l.id ORDER BY l.id DESC LIMIT 5000`);
       // Prefix cells a spreadsheet would run as a formula.
       const cell = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
-      const cols = ['id', 'created_at', 'intent', 'name', 'phone', 'email', 'vehicle', 'stock_number', 'message', 'preferred_time', 'source', 'attribution', 'crm_status'];
+      const cols = ['id', 'created_at', 'intent', 'name', 'phone', 'email', 'vehicle', 'stock_number', 'vehicle_url', 'unit_status', 'zip', 'trade_in', 'message', 'preferred_time', 'source', 'attribution', 'crm_status'];
       return text(request, [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\n'), 'text/csv; charset=utf-8', 200, { ...noStore, 'Content-Disposition': 'attachment; filename="ridewithbyron-leads.csv"' });
     }
     return null;
@@ -370,11 +377,13 @@ async function adminRoutes(request, url, adminEnv = {}) {
   }
   if (path === '/admin/content') {
     const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
-    const digits = String(b.byronPhone || '').replace(/\D/g, '');
+    const phoneIn = String(b.byronPhone || '').trim();
+    const phoneOk = leads.normalizePhone(phoneIn);
+    const digits = phoneOk ? phoneOk.slice(2) : '';
     const hero = String(b.heroImage || '').trim();
     const hours = lines(b.hours).map((l) => l.split('|').map((x) => x.trim())).filter((p) => p.length === 2 && p[0] && p[1]).slice(0, 10);
     await setSetting('content', {
-      byronPhone: digits.length >= 10 ? digits.slice(-10) : '',
+      byronPhone: digits,
       byronEmail: String(b.byronEmail || '').trim().slice(0, 120),
       heroImage: /^https:\/\/[^\s"'<>]+$/.test(hero) ? hero.slice(0, 400) : '',
       showNoFees: b.showNoFees === '1',
@@ -382,7 +391,7 @@ async function adminRoutes(request, url, adminEnv = {}) {
       hours: hours.length ? hours : DEFAULT_CONTENT.hours,
       testimonials: lines(b.testimonials).map((l) => l.split('|').map((x) => x.trim())).filter((p) => p[0] && p[1]).slice(0, 12).map(([quote, name, detail]) => ({ quote: quote.slice(0, 600), name: name.slice(0, 60), detail: (detail || '').slice(0, 80) })),
     });
-    return to('/admin/content', 'Content saved.');
+    return to('/admin/content', phoneIn && !phoneOk ? 'Saved — but that phone number isn’t a valid 10-digit US number, so it was not saved. Call and text buttons will say “Request a Call / Text” until a valid number is entered.' : 'Content saved.');
   }
   return null;
 }

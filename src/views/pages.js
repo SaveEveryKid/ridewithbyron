@@ -51,13 +51,13 @@ async function home() {
   for (const t of f.types) catTiles.push({ href: `/inventory${qs({ type: t.value })}`, kicker: 'Shop', name: t.value, n: t.n });
   const tiles = catTiles.slice(0, 12);
   const body = `
-<section class="hero">${c.heroImage ? `<img class="hero-photo" src="${esc(c.heroImage)}" alt="" fetchpriority="high">` : heroArt}
+<section class="hero${c.heroImage ? '' : ' has-byron'}">${heroArt}${c.heroImage ? `<img class="hero-photo" src="${esc(c.heroImage)}" alt="" fetchpriority="high">` : '<img class="hero-byron" src="/img/byron.jpg" alt="Byron Green at Shoals Outdoor Sports in Florence, Alabama" width="760" height="1013" fetchpriority="high">'}
 <div class="wrap">
 <span class="eyebrow">Byron Green · Shoals Outdoor Sports · Florence, AL</span>
-<h1>Your next <em>adventure</em> starts here.</h1>
-<p>Find your next Ranger, RZR, ATV, side-by-side or boat with Byron Green at Shoals Outdoor Sports in Florence, Alabama.</p>
+${c.showNoFees ? '<h1>Upfront pricing. <em>No dealer fees.</em></h1>' : '<h1>Your next <em>adventure</em> starts here.</h1>'}
+<p>I’m Byron Green at Shoals Outdoor Sports in Florence. Tell me what you need, and I’ll send you options and an out-the-door price.</p>
 <div class="hero-btns"><a class="btn btn-primary" href="/inventory">Shop Inventory</a>${textBtn('btn btn-white', 'Text Byron')}</div>
-<div class="hero-meta">${freshness()}${f.total ? `<span><b>${f.total}</b> units within reach</span>` : ''}${c.showNoFees ? '<span>Upfront pricing · <b>no dealer fees</b></span>' : ''}</div>
+<div class="hero-meta">${freshness()}${f.total ? `<span><b>${f.total}</b> units within reach</span>` : ''}</div>
 </div></section>
 
 <div class="wrap">
@@ -95,7 +95,7 @@ ${c.testimonials && c.testimonials.length ? `<section class="sec"><div class="wr
 
 <section class="sec" id="contact"><div class="wrap split">
 <div class="contact-card"><span class="eyebrow">Direct contact</span><h2>Talk to Byron</h2><p class="lede" style="margin-top:10px">Questions about a unit, a trade, or what fits your budget? Reach Byron directly — he’ll get back to you personally.</p>
-<div class="btns">${textBtn('btn btn-primary', 'Text Byron')}${callBtn('btn btn-ghost', 'Call Byron')}${leadBtn('quote', 'Get My Best Quote', 'btn btn-ghost')}${leadBtn('availability', 'Check Availability', 'btn btn-ghost')}${leadBtn('visit', 'Schedule a Visit', 'btn btn-ghost')}${leadBtn('financing', 'Ask About Financing', 'btn btn-ghost')}</div></div>
+<div class="btns">${textBtn('btn btn-primary', 'Text Byron')}${callBtn('btn btn-ghost', 'Call Byron')}${leadBtn('quote', 'Get My Out-the-Door Price', 'btn btn-ghost')}${leadBtn('availability', 'Check Availability', 'btn btn-ghost')}${leadBtn('visit', 'Schedule a Visit', 'btn btn-ghost')}${leadBtn('financing', 'Ask About Financing', 'btn btn-ghost')}</div></div>
 <div class="map-card"><span class="eyebrow">Dealership location</span><h2>Visit the Florence store</h2>
 <p style="margin-top:12px"><b>${esc(D.locationName)}</b><br>${esc(D.street)}<br>${esc(D.city)}, ${D.region} ${D.zip}</p>
 <table class="hours"><tbody>${c.hours.map(([d, h]) => `<tr><td>${esc(d)}</td><td>${esc(h)}</td></tr>`).join('')}</tbody></table>
@@ -216,7 +216,8 @@ ${u.retail ? `<p class="small" style="margin:2px 0 0;color:var(--ok)">${money(u.
 ${d.dealerNote ? `<p class="small" style="margin:8px 0 0"><b>${esc(d.dealerNote)}</b></p>` : ''}${det.price && det.price.note ? `<p class="small" style="margin:8px 0 0"><b>${esc(det.price.note)}</b></p>` : ''}
 ${u.payment ? `<p class="muted small" style="margin:6px 0 0">Dealer payment estimate: ${esc(u.payment)}. Estimate only, with approved credit — ask Byron for real numbers.</p>` : ''}
 <div style="margin-top:10px">${ui.availability(u)}</div>
-<div class="buy-cta">${leadBtn('quote', 'Get My Best Quote', 'btn btn-primary wide', { unit: u })}${textBtn('btn btn-ghost', 'Text Byron', { unit: u })}${callBtn('btn btn-ghost', 'Call Byron', { unit: u })}${leadBtn('availability', 'Check Availability', 'btn btn-ghost', { unit: u })}${leadBtn('visit', 'Schedule a Visit', 'btn btn-ghost', { unit: u })}${leadBtn('financing', 'Ask About Financing', 'btn btn-ghost wide', { unit: u })}</div>
+<div class="buy-cta">${leadBtn('quote', 'Get My Out-the-Door Price', 'btn btn-primary wide', { unit: u })}${textBtn('btn btn-ghost', 'Text Byron', { unit: u })}${callBtn('btn btn-ghost', 'Call Byron', { unit: u })}${leadBtn('availability', 'Check Availability', 'btn btn-ghost', { unit: u })}${leadBtn('visit', 'Schedule a Visit', 'btn btn-ghost', { unit: u })}${leadBtn('financing', 'Ask About Financing', 'btn btn-ghost wide', { unit: u })}</div>
+<p class="otd-note">Out-the-door means the whole number: price, tax, title and registration for your ZIP. Byron works it up himself and sends it to you.</p>
 <dl class="kv">${kv.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
 <div class="at">${ui.ICON.pin.replace('<svg', '<svg width="20" height="20" style="flex:none;color:var(--blue-hi)"')}<div><b style="color:var(--text)">Within reach — Byron can get to this unit easily</b><br>Sold by ${esc(D.locationName)}, ${esc(D.street)}, ${D.city}, ${D.region} ${D.zip}.<br>Your salesperson: Byron Green.</div></div>
 </aside></div>
@@ -263,15 +264,17 @@ ${c.aboutExtra ? `<p class="pre">${esc(c.aboutExtra)}</p>` : ''}
   });
 }
 
-function contact({ intent = 'question', unit = null, errors = {}, values = {}, sent = false } = {}) {
+function contact({ intent = 'question', unit = null, errors = {}, values = {}, sent = false, done = null } = {}) {
   const c = content();
+  const phone = ui.directPhone();
+  const title = sent ? (done && done.title) || 'Got it — thank you' : INTENTS[intent] || 'Contact Byron';
   return layout({
     path: '/contact', canonical: '/contact', noindex: !!unit || sent,
-    title: 'Contact Byron Green | Shoals Outdoor Sports Florence, AL', description: 'Text, call or message Byron Green directly about any unit at Shoals Outdoor Sports in Florence, Alabama. Get your best quote, check availability or schedule a visit.',
-    body: `<div class="page-head"><div class="wrap"><span class="eyebrow">Direct to Byron</span><h1>${esc(sent ? 'Got it — thank you' : INTENTS[intent] || 'Contact Byron')}</h1><p class="lede">${sent ? 'Your message went straight to Byron. He’ll reach out personally, usually the same business day.' : 'Your message goes to Byron Green personally — not the dealership’s general inbox.'}</p></div></div>
+    title: 'Contact Byron Green | Shoals Outdoor Sports Florence, AL', description: 'Text, call or message Byron Green directly about any unit at Shoals Outdoor Sports in Florence, Alabama. Get your out-the-door price, check availability or request a visit.',
+    body: `<div class="page-head"><div class="wrap"><span class="eyebrow">Direct to Byron</span><h1>${esc(title)}</h1><p class="lede">${sent ? 'It went straight to Byron — not the dealership’s general inbox.' : 'Your message goes to Byron Green personally — not the dealership’s general inbox.'}</p></div></div>
 <div class="wrap sec split">
-<div class="block" style="margin-top:0">${sent ? `<div class="done"><h3>Message sent</h3><p>Byron has your details${unit ? ` and knows you’re asking about the <b>${esc(unit.title)}</b> (Stock #${esc(unit.stock_number)})` : ''}.</p><a class="btn btn-primary" href="/inventory">Keep shopping</a></div>` : leadForm({ intent, unit, errors, values, inline: true })}</div>
-<div><div class="contact-card"><h2>Faster by phone?</h2><p class="lede" style="margin-top:8px">${c.byronPhone ? `Call or text Byron at <b>${esc(ui.fmtPhone(c.byronPhone))}</b>.` : 'Leave your number and Byron will call or text you back.'}</p><div class="btns">${textBtn('btn btn-primary', 'Text Byron', { unit })}${callBtn('btn btn-ghost', 'Call Byron', { unit })}</div></div>
+<div class="block" style="margin-top:0">${sent ? `<div class="done" role="status"><h3>${esc((done && done.title) || 'Message sent')}</h3><p>${esc((done && done.message) || 'Byron has your details and will reach out personally, usually the same business day.')}</p><a class="btn btn-primary" href="/inventory">Keep shopping</a></div>` : leadForm({ intent, unit, errors, values, inline: true })}</div>
+<div><div class="contact-card"><h2>Faster by phone?</h2><p class="lede" style="margin-top:8px">${phone ? `Call or text Byron at <b>${esc(ui.fmtPhone(phone))}</b>.` : 'Leave your mobile number in the form and Byron will call or text you back himself.'}</p>${phone ? `<div class="btns">${textBtn('btn btn-primary', 'Text Byron', { unit })}${callBtn('btn btn-ghost', 'Call Byron', { unit })}</div>` : ''}</div>
 <div class="map-card" style="margin-top:16px"><h3>Visit the Florence store</h3><p style="margin:8px 0"><b>${esc(D.locationName)}</b><br>${esc(D.street)}<br>${D.city}, ${D.region} ${D.zip}</p><table class="hours"><tbody>${c.hours.map(([d, h]) => `<tr><td>${esc(d)}</td><td>${esc(h)}</td></tr>`).join('')}</tbody></table><p style="margin-top:12px"><a class="btn btn-ghost btn-sm" href="${D.mapsUrl}" target="_blank" rel="noopener">Get Directions</a></p></div></div>
 </div>`,
   });

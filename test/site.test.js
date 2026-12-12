@@ -191,7 +191,7 @@ test('public pages render with real units, security headers and correct indexing
   assert.match(home.headers.get('Content-Security-Policy'), /default-src 'self'/);
   assert.equal(home.headers.get('X-Frame-Options'), 'DENY');
   const body = await home.text();
-  assert.match(body, /YOUR NEXT|Your next/i);
+  assert.match(body, /Upfront pricing\. <em>No dealer fees\.<\/em>/);
   assert.match(body, /Ranger Crew XP 1000/);
   const unit = await inv.getByGuid(C);
   const page = await (await call(unit.url)).text();
@@ -218,7 +218,7 @@ test('lead form: spam controls, storage with vehicle + attribution, dedupe, Torq
   assert.equal((await post({ _t: t, name: 'P', phone: '12', consent: 'yes' })).status, 422);
   assert.equal((await post({ _t: t, name: 'Bot', phone: '256-555-0142', consent: 'yes', company: 'x' })).status, 200, 'honeypot: quiet success');
   assert.equal((await q.get('SELECT COUNT(*) n FROM leads')).n, 0, 'nothing stored for bots or bad input');
-  const good = { _t: t, name: 'Pat Rider', phone: '(256) 555-0142', email: 'PAT@Example.com', consent: 'yes', intent: 'quote', message: '<script>alert(1)</script>', unit: C, attribution: JSON.stringify({ gclid: 'abc', utm_campaign: 'rangers', evil: '<x>' }), page_url: '/inventory' };
+  const good = { _t: t, name: 'Pat Rider', phone: '(256) 555-0142', email: 'PAT@Example.com', consent: 'yes', intent: 'quote', zip: '35630', trade_in: 'yes', message: '<script>alert(1)</script>', unit: C, attribution: JSON.stringify({ gclid: 'abc', utm_campaign: 'rangers', evil: '<x>' }), page_url: '/inventory' };
   assert.equal((await post(good)).status, 200);
   assert.equal((await post(good)).status, 200);
   await Promise.all(ctx.pending);
@@ -231,7 +231,7 @@ test('lead form: spam controls, storage with vehicle + attribution, dedupe, Torq
   assert.deepEqual([p.contact.phone, p.vehicle.stock_number, p.assignment.assigned_to, p.attribution.source, p.follow_up_task.create], ['+12565550142', 'S3', 'Byron Green', 'Google Ads', true]);
   const form = await call('/lead', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': '203.0.113.10' }, body: new URLSearchParams({ _t: t, name: 'Form User', phone: '2565550188', consent: 'yes', intent: 'visit', preferred_time: 'Sat AM' }) });
   assert.equal(form.status, 200, 'works without JavaScript');
-  assert.match(await form.text(), /Message sent/);
+  assert.match(await form.text(), /Visit requested[\s\S]*your visit isn’t set until he does/);
 });
 
 test('Torque delivery: signed, retried on failure, marked delivered on success', async () => {

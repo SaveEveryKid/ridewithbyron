@@ -74,3 +74,21 @@ X-RWB-Signature: sha256=HMAC_SHA256(secret, "{timestamp}.{raw body}")
 4. Submit the same phone again and confirm Torque updated the contact rather than duplicating it.
 
 If Torque exposes a REST API rather than an inbound webhook, only `deliverLead()` in `src/leads.js` needs adapting (one function, ~25 lines).
+
+## Quote and visit fields (added with the "buy from Byron" release)
+
+These fields are additive. A receiver that ignores unknown keys keeps working
+unchanged, and the plain-text `message` still carries the same facts
+("ZIP 35630 · Has a trade-in") for receivers that only read the message.
+
+| Field | Values |
+| --- | --- |
+| `inquiry.zip` | Five-digit ZIP the buyer entered, or `null` |
+| `inquiry.trade_in` | `yes`, `no`, `unsure`, or `null` |
+| `inquiry.customer_message` | The buyer's own note, without the added summary line |
+| `inquiry.visit.day` / `inquiry.visit.window` | The buyer's preferred day and time window (America/Chicago) |
+| `inquiry.visit.confirmed` | Always `false`. The site never confirms an appointment; Byron does |
+| `vehicle.status` | `listed`, or `no longer listed` when the unit left the public inventory before the form was sent |
+
+When a unit is no longer listed the lead is still delivered, with the stock
+number and title the buyer was looking at and no vehicle link.

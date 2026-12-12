@@ -158,13 +158,33 @@ const isPublic = async (u) => !!u && u.status === 'active' && !u.hidden &&
 const list = async (whereExtra, order, limit, params = {}) =>
   (await q.all(`${SELECT} WHERE ${PUBLIC_WHERE} ${whereExtra ? 'AND ' + whereExtra : ''} ORDER BY ${order} LIMIT ${Number(limit)}`, { ...base(), ...params })).map(hydrate);
 
+/**
+ * Featured units. Byron's own picks always come first, in the order he made them. The rest are chosen
+ * to show the range of what is in stock: different categories, different models, different price points —
+ * never several copies of one machine — preferring units with real photos and a published price.
+ */
 const featured = async (n = 8) => {
   const picked = await list('o.featured=1', 'o.updated_at DESC', n);
-  if (picked.length >= 4) return picked;
-  // No manual picks yet: lead with units that have real photos and a published price.
-  const fill = await list("u.price IS NOT NULL AND u.data LIKE '%products-private%'", 'u.on_sale DESC, u.first_active DESC', n);
-  const seen = new Set(picked.map((u) => u.guid));
-  return [...picked, ...fill.filter((u) => !seen.has(u.guid))].slice(0, n);
+  if (picked.length >= n) return picked;
+  const pool = await list('1=1', `CASE WHEN u.data LIKE '%products-private%' THEN 0 ELSE 1 END, CASE WHEN (${PRICE}) IS NULL THEN 1 ELSE 0 END, u.first_active DESC, u.guid`, 400);
+  const out = [...picked];
+  const seen = { guid: new Set(out.map((u) => u.guid)), model: new Set(out.map((u) => `${u.make}|${u.model}`.toLowerCase())) };
+  const count = (key, val) => out.filter((u) => u[key] === val).length;
+  const band = (u) => (u.price == null ? 'x' : u.price < 8000 ? 'a' : u.price < 16000 ? 'b' : u.price < 28000 ? 'c' : 'd');
+  while (out.length < n) {
+    let best = null, bestScore = -Infinity;
+    for (const [i, u] of pool.entries()) {
+      if (seen.guid.has(u.guid) || seen.model.has(`${u.make}|${u.model}`.toLowerCase())) continue;   // one of each model
+      const real = (u.images[0] || '').includes('products-private') ? 1 : 0;
+      const score = real * 6 + (u.price != null ? 4 : 0)
+        - count('vtype', u.vtype) * 5 - count('family', u.family) * 2 - out.filter((x) => band(x) === band(u)).length * 2
+        - i / 1000;                                                                                // otherwise: newest first
+      if (score > bestScore) { best = u; bestScore = score; }
+    }
+    if (!best) break;
+    out.push(best); seen.guid.add(best.guid); seen.model.add(`${best.make}|${best.model}`.toLowerCase());
+  }
+  return out;
 };
 const latest = (n = 8) => list('', 'u.first_active DESC, u.year DESC', n);
 const related = (u, n = 4) => list('u.guid != @g AND (u.family = @fam OR (u.make = @make AND u.vtype = @vt) OR u.vtype = @vt2)',

@@ -2,7 +2,7 @@ import { config } from '../config.js';
 import { q as dbq, getSetting } from '../db.js';
 import { syncHealth } from '../sync/engine.js';
 import { detailsProgress } from '../sync/details.js';
-import { INTENTS } from '../leads.js';
+import { INTENTS, TRADE, LEAD_SQL, normalizePhone } from '../leads.js';
 import { esc, money, layout, ago, content, logo } from './ui.js';
 
 const TZ = { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' };
@@ -51,6 +51,7 @@ async function overview(csrf, flash) {
   const delivered = (await dbq.get("SELECT COUNT(*) n FROM leads WHERE crm_status='delivered'")).n;
   return shell('Overview', '/admin', csrf, `
 ${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}
+${normalizePhone(content().byronPhone || '') ? '' : '<div class="notice bad"><b>Your direct phone number isn’t set.</b> Call and text buttons currently open a request form. <a href="/admin/content">Add your mobile number</a> to make them dial and text you directly.</div>'}
 ${h.paused ? '<div class="notice bad"><b>Inventory synchronization is SUSPENDED.</b> Listings are not being refreshed; they are marked stale after a few hours and hidden after 24 hours.</div>' : ''}
 ${cooling ? `<div class="notice bad">The dealership site returned an anti-bot challenge. Automatic runs are paused until ${esc(dt(blockedUntil))}. Existing listings are kept and marked for re-verification. If this keeps happening, see docs/INVENTORY-SOURCE.md.</div>` : ''}
 <h2 style="margin-top:0">Inventory synchronization</h2>
@@ -139,18 +140,18 @@ ${rows.map((u) => `<tr><td>${u.slug && status === 'active' ? `<a href="/inventor
 
 async function leadsAdmin(csrf, q, flash) {
   const intent = INTENTS[q.intent] ? q.intent : '';
-  const rows = (await dbq.all(`SELECT * FROM leads WHERE (?='' OR intent=?) ORDER BY id DESC LIMIT 300`, [intent, intent]));
+  const rows = (await dbq.all(`${LEAD_SQL} WHERE (?='' OR l.intent=?) ORDER BY l.id DESC LIMIT 300`, [intent, intent]));
   return shell('Leads', '/admin/leads', csrf, `
 ${flash ? `<div class="notice info">${esc(flash)}</div>` : ''}
 <h2 style="margin-top:0">Incoming leads</h2>
 <div class="inline"><form class="inline" method="get"><select name="intent" style="width:auto;min-height:40px"><option value="">All types</option>${Object.entries(INTENTS).map(([k, v]) => `<option value="${k}"${k === intent ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select><button class="mini" style="min-height:40px">Filter</button></form>
-<a class="mini" style="display:inline-grid;place-items:center;min-height:40px" href="/admin/leads?intent=quote">Quote requests</a><a class="mini" style="display:inline-grid;place-items:center;min-height:40px" href="/admin/leads?intent=visit">Appointments</a>
+<a class="mini" style="display:inline-grid;place-items:center;min-height:40px" href="/admin/leads?intent=quote">Quote requests</a><a class="mini" style="display:inline-grid;place-items:center;min-height:40px" href="/admin/leads?intent=visit">Visit requests</a>
 <a class="mini" style="display:inline-grid;place-items:center;min-height:40px" href="/admin/leads.csv">Export CSV</a>
 <form method="post" action="/admin/torque/test"><input type="hidden" name="_csrf" value="${csrf}"><button class="mini" style="min-height:40px">Send test lead to Torque</button></form></div>
 <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Received</th><th>Type</th><th>Customer</th><th>Vehicle</th><th>Message</th><th>Source</th><th>Torque</th><th></th></tr></thead><tbody>
 ${rows.map((l) => `<tr style="${l.handled ? 'opacity:.55' : ''}"><td>${esc(dt(l.created_at))}</td><td>${esc(INTENTS[l.intent] || l.intent)}${l.preferred_time ? `<br><span class="small muted">Wants: ${esc(l.preferred_time)}</span>` : ''}</td>
 <td><b>${esc(l.name)}</b><br><a href="tel:${esc(l.phone_e164)}">${esc(l.phone)}</a>${l.email ? `<br><a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : ''}</td>
-<td>${l.vehicle ? `${esc(l.vehicle)}<br><span class="small muted">Stock #${esc(l.stock_number || '—')}</span>` : '<span class="muted">General</span>'}</td><td style="max-width:260px">${esc(l.message || '')}</td>
+<td>${l.vehicle ? `${l.vehicle_url ? `<a href="${esc(l.vehicle_url)}" target="_blank">${esc(l.vehicle)}</a>` : esc(l.vehicle)}<br><span class="small muted">Stock #${esc(l.stock_number || '—')}</span>${l.unit_status === 'no longer listed' ? '<br>' + pill('no longer listed', 'warn') : ''}` : '<span class="muted">General</span>'}</td><td style="max-width:260px">${l.zip || l.trade_in ? `<span class="small"><b>${[l.zip ? 'ZIP ' + esc(l.zip) : '', l.trade_in ? esc(TRADE[l.trade_in] || l.trade_in) : ''].filter(Boolean).join(' · ')}</b></span><br>` : ''}${esc(l.message || '')}</td>
 <td>${esc(l.source || '')}${(() => { try { const a = JSON.parse(l.attribution || '{}'); return a.utm_campaign ? `<br><span class="small muted">${esc(a.utm_campaign)}</span>` : ''; } catch (e) { return ''; } })()}</td>
 <td>${pill(l.crm_status.replace('_', ' '), l.crm_status === 'delivered' ? 'ok' : l.crm_status === 'failed' ? 'bad' : 'warn')}${l.crm_last_error ? `<br><span class="small muted">${esc(l.crm_last_error.slice(0, 60))}</span>` : ''}</td>
 <td><form method="post" action="/admin/lead/${l.id}"><input type="hidden" name="_csrf" value="${csrf}"><button class="mini" name="handled" value="${l.handled ? 0 : 1}">${l.handled ? 'Reopen' : 'Done'}</button></form></td></tr>`).join('') || '<tr><td colspan="8">No leads yet.</td></tr>'}</tbody></table></div>`);
@@ -180,9 +181,10 @@ function contentAdmin(csrf, flash) {
   const c = content();
   return shell('Content', '/admin/content', csrf, `
 ${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}
+${normalizePhone(c.byronPhone || '') ? '' : '<div class="notice bad"><b>No direct phone number is saved.</b> Until you enter your 10-digit mobile below, the site’s call and text buttons say “Request a Call” / “Request a Text” and open the request form. The site never shows the store’s main number in your place.</div>'}
 <h2 style="margin-top:0">Website content</h2>
 <form class="form" method="post" action="/admin/content" style="max-width:720px"><input type="hidden" name="_csrf" value="${csrf}">
-<label class="f">Byron’s direct phone (enables one-tap Call / Text buttons)<input name="byronPhone" value="${esc(c.byronPhone)}" placeholder="256-555-0123" inputmode="tel"></label>
+<label class="f">Byron’s direct phone — 10 digits (turns the buttons into one-tap Call / Text, with the unit and stock number filled in)<input name="byronPhone" value="${esc(c.byronPhone)}" placeholder="256-555-0123" inputmode="tel"></label>
 <label class="f">Byron’s email (optional, not displayed publicly)<input name="byronEmail" type="email" value="${esc(c.byronEmail)}"></label>
 <label class="f">Hero photo URL (optional — use only photography you have rights to)<input name="heroImage" value="${esc(c.heroImage)}" placeholder="https://…"></label>
 <label class="check" style="font-size:.92rem;color:var(--text)"><input type="checkbox" name="showNoFees" value="1"${c.showNoFees ? ' checked' : ''}><span>Show “no dealer fees” messaging. Keep this on only while it matches current Shoals Outdoor Sports policy.</span></label>
