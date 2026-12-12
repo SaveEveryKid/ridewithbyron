@@ -84,7 +84,7 @@ const GUIDES = [
     description: 'How to shop the Florence, AL inventory on a budget: published prices, pre-owned units, and what to ask for.',
     intro: 'A budget works best as an out-the-door number — the price plus tax, title and registration — rather than a sticker price or a monthly payment.',
     sides: [
-      { label: 'Under $10,000 (published price)', match: (u) => u.price != null && u.price < 10000 && ['Side-by-Sides', 'ATVs'].includes(u.vtype) },
+      { label: 'Under $15,000 (published price)', match: (u) => u.price != null && u.price < 15000 && ['Side-by-Sides', 'ATVs'].includes(u.vtype) },
       { label: 'Pre-owned', match: (u) => u.condition === 'Used' },
     ],
     sections: [

@@ -17,7 +17,7 @@ const USES = {
 };
 const SEATING = { '': 'No preference', 3: '3 across', 4: '4 or more', 6: '6 or more' };
 const CABS = { '': 'Open is fine', enclosed: 'Enclosed cab with heat & A/C' };
-const BUDGETS = { '': 'Not sure yet', 10000: 'Up to $10,000', 20000: 'Up to $20,000', 30000: 'Up to $30,000', 45000: 'Up to $45,000' };
+const BUDGETS = { '': 'Not sure yet', 15000: 'Up to $15,000', 20000: 'Up to $20,000', 30000: 'Up to $30,000', 45000: 'Up to $45,000' };
 const TIMING = { now: 'Ready now', month: 'Within a month or two', looking: 'Just looking' };
 
 function parseAnswers(b = {}) {
