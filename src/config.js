@@ -19,7 +19,7 @@ const base = () => ({
     userAgent: 'RideWithByronInventorySync/1.0 (+https://www.ridewithbyron.com/about-this-site)',
     intervalMinutes: 30,          // must match the cron in wrangler.jsonc
     staleAfterMinutes: 180,       // show "being re-verified" after this
-    hideAfterHours: 24,           // hide unverified units after this
+    hideAfterHours: 168,          // hide unverified units after this (7 days); until then they show with the re-verifying notice
     challengeBackoffMs: 20000,
     challengeCooldownMinutes: 45,
     enabled: true,

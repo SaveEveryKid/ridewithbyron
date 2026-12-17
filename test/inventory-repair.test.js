@@ -367,7 +367,7 @@ test('detail reads: retry policy, refresh on request, version change, challenge,
 test('reconciliation report: read-only, separates intentional hides from stale listings, explains every difference', async () => {
   await q.run("UPDATE unit_details SET fetched_at=? WHERE status<>'ok'", [new Date(Date.now() - 3 * 3600e3).toISOString()]);   // the retry wait is over
   await details([R11955, R11969, A2351, A2323, R11809]);
-  await q.run("UPDATE units SET last_verified=? WHERE guid=?", [new Date(Date.now() - 30 * 3600e3).toISOString(), GGRAY]);   // not re-verified for 30 h
+  await q.run("UPDATE units SET last_verified=? WHERE guid=?", [new Date(Date.now() - (config.source.hideAfterHours + 6) * 3600e3).toISOString(), GGRAY]);   // not re-verified past the limit
   await q.run("UPDATE units SET stock_number='R11955' WHERE guid=?", [G09]);                                                  // one stock number on two units
   const settingsBefore = JSON.stringify(await q.all('SELECT * FROM settings ORDER BY key'));
   const before = await snapshot();

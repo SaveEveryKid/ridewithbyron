@@ -126,8 +126,8 @@ test('stale data is flagged, then hidden; suspending sync stops runs', async () 
   await q.run('UPDATE units SET last_verified=? WHERE guid=?', [new Date(Date.now() - 5 * 3600e3).toISOString(), A]);
   assert.equal((await inv.getByGuid(A)).stale, true);
   assert.ok((await stocks()).includes('S1'), 'still shown, marked for re-verification');
-  await q.run('UPDATE units SET last_verified=? WHERE guid=?', [new Date(Date.now() - 30 * 3600e3).toISOString(), A]);
-  assert.ok(!(await stocks()).includes('S1'), 'hidden after 24h unverified');
+  await q.run('UPDATE units SET last_verified=? WHERE guid=?', [new Date(Date.now() - (config.source.hideAfterHours + 6) * 3600e3).toISOString(), A]);
+  assert.ok(!(await stocks()).includes('S1'), 'hidden once unverified past the limit');
   await setSetting('sync_paused', true);
   assert.equal((await sync(source([florence(A, 'S1')]))).status, 'skipped');
   await setSetting('sync_paused', false);
