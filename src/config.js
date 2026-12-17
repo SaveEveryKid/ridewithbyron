@@ -12,7 +12,7 @@ const base = () => ({
     // The main dealer site lists both stores; its Florence view is the reference the catalog is checked against.
     referenceBaseUrl: 'https://www.shoalsoutdoorsports.com',
     referencePath: '/Inventory/All-Inventory-In-Stock?dealership=Shoals-Outdoor-Sports-Florence',
-    detailsPerRun: 8,             // unit pages read per scheduled run (one at a time, paused between)
+    detailsPerRun: 2,             // unit pages read per scheduled run (one at a time, paused between)
     // Authoritative location identifiers used by the source system (see docs/INVENTORY-SOURCE.md):
     florenceLocationName: 'Shoals Outdoor Sports - Florence',
     florenceDealershipId: '12a621fc-062f-42aa-ae9d-b00b0115f412',
